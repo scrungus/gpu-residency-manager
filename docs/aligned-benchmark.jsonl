@@ -1,0 +1,12 @@
+{"round": 0, "mode": "between", "cpu_ms": 0.0, "qwen": 13.05, "winnow": 50.6, "image_io": 125.22, "plex": 609.91, "jellyfin": 572.0}
+{"round": 0, "mode": "sampling", "cpu_ms": 210.791, "qwen": 13.24, "winnow": 49.17, "image_io": 130.07, "plex": 608.62, "jellyfin": 585.61}
+{"round": 1, "mode": "sampling", "cpu_ms": 21.637, "qwen": 13.0, "winnow": 48.8, "image_io": 124.34, "plex": 588.01, "jellyfin": 548.33}
+{"round": 1, "mode": "between", "cpu_ms": 0.0, "qwen": 13.17, "winnow": 46.57, "image_io": 122.37, "plex": 611.41, "jellyfin": 576.04}
+{"round": 2, "mode": "between", "cpu_ms": 2.066, "qwen": 13.08, "winnow": 45.92, "image_io": 121.37, "plex": 602.02, "jellyfin": 560.87}
+{"round": 2, "mode": "sampling", "cpu_ms": 211.965, "qwen": 12.78, "winnow": 47.41, "image_io": 125.52, "plex": 614.88, "jellyfin": 590.66}
+{"round": 3, "mode": "sampling", "cpu_ms": 31.464, "qwen": 12.99, "winnow": 51.23, "image_io": 125.34, "plex": 610.88, "jellyfin": 587.72}
+{"round": 3, "mode": "between", "cpu_ms": 0.0, "qwen": 13.3, "winnow": 45.16, "image_io": 123.25, "plex": 602.66, "jellyfin": 558.66}
+{"round": 4, "mode": "between", "cpu_ms": 0.0, "qwen": 13.19, "winnow": 45.34, "image_io": 124.47, "plex": 627.44, "jellyfin": 602.33}
+{"round": 4, "mode": "sampling", "cpu_ms": 210.523, "qwen": 13.1, "winnow": 48.81, "image_io": 125.2, "plex": 613.85, "jellyfin": 596.37}
+{"round": 5, "mode": "sampling", "cpu_ms": 20.843, "qwen": 13.48, "winnow": 49.83, "image_io": 125.72, "plex": 608.22, "jellyfin": 576.56}
+{"round": 5, "mode": "between", "cpu_ms": 0.0, "qwen": 13.05, "winnow": 47.03, "image_io": 123.06, "plex": 605.68, "jellyfin": 590.48}

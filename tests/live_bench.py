@@ -2,7 +2,7 @@
 import concurrent.futures as cf
 import json
 import pathlib
-import statistics
+import sys
 import subprocess
 import tempfile
 import time
@@ -71,6 +71,35 @@ with tempfile.TemporaryDirectory() as tmp:
     clip=path.read_bytes()
     sample()
     measure('serial')
+    if '--aligned' in sys.argv:
+        # Compare normal application work coincident with a real sampling
+        # cycle to the interval between cycles. Admission remains online.
+        pod=json.loads(run("kubectl","-n","monitoring","get","pods","-l","app=grm-observer","-o","json"))["items"]
+        assert len(pod)==1
+        uid=pod[0]["metadata"]["uid"].replace("-","_")
+        cpu,=pathlib.Path("/sys/fs/cgroup/kubepods.slice").glob("*/*"+uid+"*/cpu.stat")
+        def usage():
+            return int(cpu.read_text().splitlines()[0].split()[1])
+        def next_cycle():
+            end=time.monotonic()+32
+            while time.monotonic()<end:
+                a=usage()
+                time.sleep(.02)
+                if usage()-a>3500:
+                    return a
+            raise TimeoutError("no sampling cycle observed")
+        time.sleep(1)
+        for i in range(6):
+            for mode in (["between","sampling"] if i%2==0 else ["sampling","between"]):
+                if mode=="between":
+                    time.sleep(2)
+                    before=usage()
+                else:
+                    before=next_cycle()
+                stats=measure("parallel")
+                cpu_ms=(usage()-before)/1000
+                print(json.dumps(dict(round=i,mode=mode,cpu_ms=cpu_ms,**stats)),flush=True)
+        sys.exit()
     for i in range(12):
         for mode in (['serial','parallel','extra_poll'] if i%2==0 else ['extra_poll','parallel','serial']):
             print(json.dumps(dict(round=i,mode=mode,**measure(mode))),flush=True)

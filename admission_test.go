@@ -170,3 +170,45 @@ func TestFailClosedWithoutKeeperOrOwner(t *testing.T) {
 		t.Fatal("unexpected controller accepted")
 	}
 }
+
+func TestDirectAdmissionRoutesAndOwnership(t *testing.T) {
+	j := batchFixture(t)
+	p := pod{Spec: j.Spec.Template.Spec}
+	r := admissionRequest{Operation: "CREATE", Namespace: "jupyterhub", Object: raw(t, p)}
+	r.Resource.Resource = "pods"
+	r.UserInfo.Username = "system:serviceaccount:jupyterhub:hub"
+	ok := func(n int, uid string) error { return nil }
+	unavailable := func(n int, uid string) error { return context.DeadlineExceeded }
+	if validate(context.Background(), r, nil, ok) != nil || validate(context.Background(), r, nil, unavailable) == nil {
+		t.Fatal("notebook capacity gate")
+	}
+	r.UserInfo.Username = "unexpected"
+	if validate(context.Background(), r, nil, ok) == nil {
+		t.Fatal("untrusted notebook submitter")
+	}
+	for _, ns := range []string{"arc-jobs", "arc-exp09"} {
+		r.Resource.Resource = "jobs"
+		r.Namespace = ns
+		r.UserInfo.Username = "system:serviceaccount:" + ns + ":arc-dispatch"
+		if validate(context.Background(), r, nil, ok) != nil || validate(context.Background(), r, nil, unavailable) == nil {
+			t.Fatal("ARC capacity gate")
+		}
+	}
+	r.Namespace = batchNS
+	r.Resource.Resource = "pods"
+	r.UserInfo.Username = controller + "job-controller"
+	p.Metadata.OwnerReferences = []reference{{"Job", "test", "job-id", true}}
+	r.Object = raw(t, p)
+	get := func(_ context.Context, _, _, _ string, obj any) error { *obj.(*job) = j; return nil }
+	if validate(context.Background(), r, get, ok) == nil {
+		t.Fatal("suspended owner")
+	}
+	j.Spec.Suspend = false
+	if validate(context.Background(), r, get, ok) != nil {
+		t.Fatal("released Job blocked")
+	}
+	j.Metadata.UID = "other"
+	if validate(context.Background(), r, get, ok) == nil {
+		t.Fatal("stale Job identity")
+	}
+}

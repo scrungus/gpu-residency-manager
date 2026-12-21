@@ -27,3 +27,19 @@ check control 'grm-device-boundary' 'volumes: [{name: control, hostPath: {path: 
 check init 'GRM:' 'initContainers: [{name: init, image: busybox, resources: {limits: {nvidia.com/gpu: 1}}}]'
 kubectl get validatingwebhookconfiguration grm-admission -o json | jq -e '.webhooks|length==2 and all(.[];.failurePolicy=="Fail" and (.clientConfig.caBundle|length)>0)' >/dev/null
 echo 'Both webhooks configured to fail closed'
+# An ordinary update has no subResource field. It must still be allowed
+# while the validating admission policy and webhook are installed.
+pod=$(kubectl -n monitoring get pods -l app=grm-observer -o jsonpath='{.items[0].metadata.name}')
+kubectl -n monitoring annotate pod "$pod" gpu.homelab/validation=synthetic --overwrite --dry-run=server
+kubectl get validatingadmissionpolicy grm-device-boundary -o json | jq -e '
+  (.status.observedGeneration==.metadata.generation) and
+  ((.status.typeChecking.expressionWarnings // [])|length==0) and
+  (.spec.matchConstraints.resourceRules|all(.[]; if (.operations|index("UPDATE")) then .resources==["pods/ephemeralcontainers"] else true end))' >/dev/null
+for app in knowledge/jev plex/plex-plex jellyfin/jellyfin mamas-image-protection/image-protection; do
+  kubectl -n "${app%/*}" annotate deployment "${app#*/}" gpu.homelab/validation=synthetic --overwrite --dry-run=server
+done
+if output=$(sed 's/suspend: true/suspend: false/' examples/gpu-check.yaml | kubectl create --dry-run=server -f - 2>&1); then
+  echo "Unexpected unsuspended Job admission"; exit 1
+fi
+grep -Fq 'spec.suspend=true' <<<"$output"
+echo 'Unsuspended Job rejected'

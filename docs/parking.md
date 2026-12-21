@@ -66,9 +66,12 @@ host mounts restricted to trusted administrators. Only UID 54321 can issue
 requests over the local socket. There is no remote checkpoint endpoint.
 
 Controller restarts preserve the worker and its pool. The worker has a
-360-second fallback restore if enough GPU memory is available. Loss of
-the worker itself while parked requires operator recovery. An active
-marker blocks a replacement worker until the old workload has been
-recreated and the marker cleared. Never clear a live checkpoint. Follow
+360-second fallback restore if enough GPU memory is available.
+A completed checkpoint can survive a keeper container restart within the
+same Pod. The controller and keeper have separate lifetimes. A tmpfs file
+holds CUDA bytes and a journal identifies the original container and process
+start time for every saved range. A nonblocking file lock serializes worker
+ownership. Lost Pod storage or an incomplete journal requires manual recovery.
+Never clear a live checkpoint. Follow
 the homelab chart README for incident response. No forced worker death
 or driver failure was tested against production.

@@ -173,3 +173,122 @@ lender verified all 402653184 bytes. JEV retained both PIDs, answered
 both probes, and all four resident Pods stayed Ready without restarts.
 The remaining applications were tested for policy selection only. Their
 individual CUDA, video and request-timeout behavior was not exercised.
+
+## Matched workload checks, 21 December 2026
+
+[Raw timings](workload-benchmark.jsonl) from [the synthetic
+harness](../tests/live_bench.py). Each of 12 rounds on the homelab ran the
+workloads separately, together, then together with one additional GRM
+sample. The harness reversed the order every other round. A warm-up was
+discarded. Values are median elapsed milliseconds. Lower is faster.
+
+| Synthetic workload | Serial | Concurrent | Concurrent plus poll |
+|---|---:|---:|---:|
+| Qwen inference | 12.86 | 13.12 | 13.29 |
+| Winnow adapter | 44.23 | 45.56 | 45.84 |
+| Image preparation, fixture transform and validation | 121.17 | 123.69 | 126.59 |
+| Plex NVENC | 422.91 | 606.46 | 606.29 |
+| Jellyfin NVENC | 387.51 | 562.32 | 572.58 |
+
+Both real transcoders encoded the same 120-frame 720p MJPEG clip to H.264.
+Timings include kubectl streaming and encoder startup. Inference and image
+times are in-container, using generated prompts and pixels. The image test
+runs the application's input and output code with a deterministic one-level
+pixel change. It does not measure the MIST model. No user media was read.
+
+Two simultaneous transcodes alongside the other workloads took about 44–45%
+longer than serial runs. The largest observed median difference after adding
+one polling cycle to concurrent work was 2.4% for image handling. These short
+runs cannot establish no regression. The live admission service stayed on
+throughout. This is a marginal sampling-cost comparison, not a predeployment
+baseline. The additional sample took 313 ms median. During an 85 s cgroup
+measurement with no parking, the observer consumed 893059 microseconds of CPU
+(10.51 millicores) and the idle keeper 28330 microseconds (0.33 millicores).
+A routine cycle issues three Kubernetes reads and two NVIDIA queries. The
+one-second parked interval increases this load. The idle keeper's CUDA context
+continues to occupy VRAM even when the host pool is released.
+
+## Recovery, admission and alerts
+
+A disposable worker published a 248 MiB checkpoint and was killed with
+SIGKILL. The fixture rejected a mismatched identity and a fresh worker
+re-registered the same tmpfs pool in 164 ms, restored in 78 ms and verified
+100663296 bytes. This exercise uses the production journal and CUDA transfer
+functions with a 512 MiB pool and a synthetic child identity check. It does
+not kill the production worker. Reproduce with `make checkpoint/keeper_test`
+and `timeout 25 checkpoint/keeper_test` on a GPU host with sufficient space.
+
+The first cancellation experiment found a missing-field error on ordinary Pod
+updates. The device policy now matches Pod creation and debug-container
+updates separately. The original test Pod drained after the fix. Its lender
+verified all 384 MiB. No tracking finalizer was removed manually.
+`bash tests/admission_checks.sh` tests server dry runs, including ordinary
+updates and resident Deployments. Go tests check rejection on unavailable
+telemetry and owner lookup, stale identities and service-account routes.
+Both live webhooks had failurePolicy Fail and CA bundles. We did not take the
+production webhook offline or attempt to gain unauthorized device access.
+
+All six health rules passed synthetic healthy and fault cases in promtool
+3.1.0. Prometheus loaded the rules and reported healthy evaluations. All 30
+dashboard queries succeeded through Grafana. Alertmanager's only receiver
+discards notifications. The dashboard and Prometheus show local alert state.
+
+The clean retry used one disposable lender and two distinct borrowers via
+`bash tests/live_recovery.sh`. A foreground cancellation restored the lender
+in 87.1 ms after the borrowing Pod exited. Another borrower ran into its
+15-second deadline. Kubernetes reported DeadlineExceeded and the keeper
+restored the same lender in 118.2 ms. The lender verified all 402653184
+bytes after both cycles. The initial 10 GiB registration on the new tmpfs
+volume took 3867 ms, compared with 2531 ms in the earlier anonymous-memory
+run. These are separate cold starts. The warm restores reused the pool.
+
+### Live sampling overlap
+
+[Six paired runs](aligned-benchmark.jsonl) with
+`python3 tests/live_bench.py --aligned` used the controller cgroup's CPU
+counter to distinguish quiet intervals from active sampling. Each pair ran
+both encoders plus inference and image handling concurrently. The six overlap
+windows include the start and tail of three controller polls. Treat these as
+a small diagnostic sample. The counter includes all controller activity.
+Median CPU time was 0 ms between polls and 121 ms in overlap windows.
+
+| Workload | Between polls, ms | Overlapping, ms | Median change |
+|---|---:|---:|---:|
+| Qwen | 13.13 | 13.05 | −0.6% |
+| Winnow | 46.25 | 48.99 | +5.9% |
+| Image handling | 123.16 | 125.43 | +1.8% |
+| Plex | 607.80 | 609.75 | +0.3% |
+| Jellyfin | 574.02 | 586.67 | +2.2% |
+
+Winnow showed the largest relative difference. The adapter launches a new
+Python process for each request. This test cannot separate CPU scheduling,
+interpreter startup and inference. It does not establish a causal effect or
+a sustained slowdown. Requests to a parked model may wait for a complete
+borrower run or time out, which is a much larger latency risk.
+
+### Full synthetic image and unschedulable Job
+
+One approved full image test used the installed MistRunner, a temporary
+directory and a generated 768 × 512 RGB gradient. The prompt was
+"a synthetic color gradient". A 9700 MiB managed Job held a timed reservation
+during the call in the existing image-protection container. The normal
+five-step low-VRAM configuration defaults to generating 50 class images.
+The test did not change any model settings. No customer data, application
+keys or persisted API Jobs were used.
+
+GRM freed 8930 MiB in 540.9 ms, leaving 11744 MiB free. The model reached
+100% sampled GPU utilization but exceeded the test's 80-second bound.
+The runner reported PermissionError during process-group cleanup. This is
+an incomplete full-model test, not a successful output verification. No
+CUDA allocation failure was reported. The reservation was removed, the
+temporary directory disappeared and the synthetic process exited. No
+second run or security exception was made. JEV was parked from 21:43:19
+to 21:44:45 UTC. Restoring both processes took 490.1 ms. The original PIDs
+remained, both inference checks passed and the image readiness endpoint
+returned 200. Use a disposable worker with reliable process cleanup before
+attempting a longer test.
+
+The separate gpu-no-start-wwv88 Job requested a deliberately absent
+node label. The controller released it, the Pod remained Pending without
+a node, and Kubernetes terminated the Job with DeadlineExceeded. The test
+removed its own Job. The queue was empty and no checkpoint was outstanding.

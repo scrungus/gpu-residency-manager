@@ -32,6 +32,7 @@ kube-system are exempt from the latter checks. JupyterHub and ARC retain
 specific service-account routes with capacity checks. Treat host access,
 privileged workloads and device access implicit in images or runtime defaults
 as trusted. Estimates cannot prevent a process from consuming excess VRAM.
+
 ## Automatic offload
 
 The live controller can park an eligible CUDA Pod from any admitted GPU user for a
