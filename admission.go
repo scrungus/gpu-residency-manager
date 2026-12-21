@@ -148,7 +148,7 @@ func checkBatch(j job) error {
 
 func arc(ns string) bool { return ns == "arc-jobs" || ns == "arc-exp09" }
 
-func validate(ctx context.Context, r admissionRequest, get lookup, capacity func(int) error) error {
+func validate(ctx context.Context, r admissionRequest, get lookup, capacity func(int, string) error) error {
 	ns, user := r.Namespace, r.UserInfo.Username
 	switch r.Resource.Resource {
 	case "deployments", "replicasets":
@@ -165,7 +165,7 @@ func validate(ctx context.Context, r admissionRequest, get lookup, capacity func
 		return verifyDeploymentOwner(ctx, get, ns, d.Metadata, d.Spec.Template.Spec)
 	case "jobs":
 		if arc(ns) && user == "system:serviceaccount:"+ns+":arc-dispatch" {
-			return capacity(512)
+			return capacity(512, "")
 		}
 		var j, old job
 		if e := json.Unmarshal(r.Object, &j); e != nil {
@@ -190,7 +190,7 @@ func validate(ctx context.Context, r admissionRequest, get lookup, capacity func
 			if user != manager || j.Spec.Suspend {
 				return fmt.Errorf("only GRM may release a suspended GPU Job")
 			}
-			return capacity(estimate(j))
+			return capacity(estimate(j), j.Metadata.UID)
 		}
 		return nil
 	case "pods":
@@ -203,7 +203,7 @@ func validate(ctx context.Context, r admissionRequest, get lookup, capacity func
 			return fmt.Errorf("require one explicit GPU slot")
 		}
 		if ns == "jupyterhub" && user == "system:serviceaccount:jupyterhub:hub" {
-			return capacity(1024)
+			return capacity(1024, "")
 		}
 		ref := ownerRef(p.Metadata)
 		if ref.UID == "" {
@@ -228,12 +228,12 @@ func validate(ctx context.Context, r admissionRequest, get lookup, capacity func
 				return fmt.Errorf("inactive GPU Job owner")
 			}
 			if arc(ns) {
-				return capacity(512)
+				return capacity(512, "")
 			}
 			if e := checkBatch(j); e != nil {
 				return e
 			}
-			return capacity(estimate(j))
+			return capacity(estimate(j), j.Metadata.UID)
 		}
 		return fmt.Errorf("unapproved GPU Pod controller")
 	}

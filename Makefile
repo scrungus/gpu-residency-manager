@@ -18,3 +18,6 @@ checkpoint/recovery: checkpoint/recovery.c checkpoint/trial.h checkpoint/fixture
 .PHONY: recovery
 recovery: checkpoint/recovery
 	timeout 120 ./checkpoint/recovery
+
+checkpoint/keeper: checkpoint/keeper.c
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I$(CUDA_INC) $< -lcuda -l:libnvidia-ml.so.1 -o $@

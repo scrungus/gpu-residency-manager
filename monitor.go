@@ -88,6 +88,9 @@ type process struct {
 	Owner   string
 }
 type snapshot struct {
+	UIDs                                                map[string]string
+	Parked, Target                                      string
+	BatchPod, Pinned                                    bool
 	Transition                                          bool
 	Busy                                                bool
 	At                                                  time.Time
@@ -197,7 +200,11 @@ func collect(ctx context.Context) (snapshot, error) {
 	}
 	owners := map[string]string{}
 	s.Pods = map[string]int{}
+	s.UIDs = map[string]string{}
 	for _, p := range pods.Items {
+		if p.Metadata.Namespace == batchNS {
+			s.BatchPod = true
+		}
 		if p.Spec.NodeName != node.Metadata.Name {
 			continue
 		}
@@ -218,6 +225,7 @@ func collect(ctx context.Context) (snapshot, error) {
 			}
 			s.Reserved += count
 			s.Pods[p.Metadata.key()] = count
+			s.UIDs[p.Metadata.key()] = p.Metadata.UID
 		}
 	}
 	var jobs struct{ Items []job }

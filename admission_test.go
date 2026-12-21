@@ -39,7 +39,7 @@ func TestBatchLifecycle(t *testing.T) {
 	r.Resource.Resource = "jobs"
 	check := func(ok bool) {
 		t.Helper()
-		e := validate(context.Background(), r, nil, func(mib int) error {
+		e := validate(context.Background(), r, nil, func(mib int, _ string) error {
 			if mib != 1024 {
 				t.Fatal(mib)
 			}

@@ -16,6 +16,16 @@ func metrics(s snapshot) string {
 	var b strings.Builder
 	gauge := func(name string, n int) { fmt.Fprintf(&b, "grm_%s %d\n", name, n) }
 	gauge("sample_success", 1)
+	if s.Parked != "" {
+		gauge("parked", 1)
+	} else {
+		gauge("parked", 0)
+	}
+	if s.Pinned {
+		gauge("pinned_bytes", 10240<<20)
+	} else {
+		gauge("pinned_bytes", 0)
+	}
 	gauge("sample_timestamp_seconds", int(s.At.Unix()))
 	gauge("vram_total_bytes", s.TotalMiB<<20)
 	gauge("vram_free_bytes", s.FreeMiB<<20)
@@ -68,6 +78,7 @@ func serve(ctx context.Context, addr string, interval time.Duration) error {
 	go func() {
 		var w window
 		for ctx.Err() == nil {
+			delay := interval
 			c, cancel := context.WithTimeout(ctx, 20*time.Second)
 			s, e := collect(c)
 			cancel()
@@ -78,18 +89,28 @@ func serve(ctx context.Context, addr string, interval time.Duration) error {
 				fmt.Fprintln(os.Stderr, "sample failed:", e)
 			} else {
 				s.QuietSeconds = w.update(s, interval)
-				cache.Store(metrics(s))
-				sample.Store(&s)
 				if configured() {
-					rc, stop := context.WithTimeout(ctx, 14*time.Second)
-					release(rc, s)
+					rc, stop := context.WithTimeout(ctx, 30*time.Second)
+					if reconcile(rc, s) {
+						delay = time.Second
+						w = window{}
+					}
 					stop()
+					if v := sample.Load(); v != nil {
+						s = *v
+					} else {
+						cache.Store(failed)
+						s.At = time.Time{}
+					}
+				}
+				if !s.At.IsZero() {
+					cache.Store(metrics(s))
 				}
 			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(interval):
+			case <-time.After(delay):
 			}
 		}
 	}()

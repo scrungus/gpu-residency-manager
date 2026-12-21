@@ -22,6 +22,13 @@ func estimate(j job) int {
 // A newly restarted JEV can appear to have several GiB available until its
 // first request loads the second model. Keep room for both models.
 func headroom(s snapshot) int {
+	if s.Parked != "" {
+		for name, uid := range s.UIDs {
+			if uid == s.Target && strings.HasPrefix(name, "knowledge/jev-") {
+				return reserveMiB
+			}
+		}
+	}
 	used := 0
 	for _, p := range s.Processes {
 		if strings.HasPrefix(p.Owner, "knowledge/jev-") {
@@ -54,7 +61,13 @@ func room(s *snapshot, mb int, now time.Time) error {
 	}
 	return nil
 }
-func spare(mb int) error { return room(sample.Load(), mb, time.Now()) }
+func budget(s *snapshot, mb int, uid string) error {
+	if s != nil && s.Parked != "" && s.Parked != uid {
+		return fmt.Errorf("GPU reserved for checkpoint owner Job")
+	}
+	return room(s, mb, time.Now())
+}
+func spare(mb int, uid string) error { return budget(sample.Load(), mb, uid) }
 
 // The sole writer is a Recreate deployment. The namespace quota is a second
 // guard against overlapping Pod allocations. Test both UID and version on patch.
@@ -63,7 +76,7 @@ func release(ctx context.Context, s snapshot) {
 		return
 	}
 	q := s.Queue[0]
-	if spare(q.MiB) != nil || !strings.HasPrefix(q.Name, batchNS+"/") {
+	if spare(q.MiB, q.UID) != nil || !strings.HasPrefix(q.Name, batchNS+"/") {
 		return
 	}
 	name := strings.TrimPrefix(q.Name, batchNS+"/")

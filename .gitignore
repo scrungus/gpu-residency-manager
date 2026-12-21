@@ -3,3 +3,4 @@
 /build/
 /checkpoint/replica
 /checkpoint/recovery
+/checkpoint/keeper
