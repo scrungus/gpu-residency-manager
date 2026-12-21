@@ -82,7 +82,9 @@ confirmed exit via waitid and waitpid, then discarded the checkpoint without
 calling CUDA restore. This covers child exit, not arbitrary PID reuse across
 Kubernetes containers.
 
-## Deployment implications
+## Deployment implications before the live rollout
+
+See [current behavior](parking.md) and [later live results](validation.md) for the deployed node worker.
 
 A small supervisor in the target's process tree is promising for opt-in
 workloads. An independent cluster observer cannot assume the same access.

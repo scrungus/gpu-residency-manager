@@ -32,7 +32,12 @@ kube-system are exempt from the latter checks. JupyterHub and ARC retain
 specific service-account routes with capacity checks. Treat host access,
 privileged workloads and device access implicit in images or runtime defaults
 as trusted. Estimates cannot prevent a process from consuming excess VRAM.
-No automatic offload, eviction or pinned pool is enabled.
+## Automatic offload
+
+The live controller can park JEV for a queued Job that exceeds the spare
+budget. See [operating notes](docs/parking.md) and the
+[6 GiB validation Job](examples/offload-check.yaml). Running this example
+can temporarily block both JEV models.
 
 ## Check the node
 
@@ -59,7 +64,7 @@ fixed share of physical VRAM. Four residents share the card with one spare slot.
 Offloading a process does not return the Pod's slot. The preview deducts
 1536 MiB plus the unused portion of a 9216 MiB JEV budget.
 Compute, encode and decode utilisation are sampled across the whole card.
-Brief activity may go unseen. All current Pods stay protected.
+Brief activity may go unseen. The CLI cannot initiate a checkpoint.
 
 ## Queue preview
 
@@ -123,7 +128,7 @@ own disposable children. It is not a production recovery mechanism.
 
 [GPU Residency on Grafana](https://grafana.lab/d/gpu-residency/gpu-residency)
 uses the homelab repository's `helm/grm-observer` chart. Argo CD reconciles
-the dashboard ConfigMap, PodMonitor and single controller Deployment.
+the dashboard ConfigMap, PodMonitor, controller and node worker.
 The Prometheus endpoint serves cached measurements. The observer uses
 kubectl and NVIDIA tools every 20 seconds. Failed samples clear the cache
 and report grm_sample_success=0. The dashboard also checks sample freshness.

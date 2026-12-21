@@ -1,0 +1,63 @@
+# Automatic checkpointing on the homelab GPU
+
+As of 21 December 2026 the admission controller delegates CUDA operations
+to a single grm-keeper worker on the GPU node. Existing applications run
+unchanged with their normal container security settings. The worker can
+checkpoint a group of CUDA processes in one Kubernetes Pod without model
+or executable names. It cannot move arbitrary graphics, NVENC or NVDEC
+state. Application and driver compatibility still need testing.
+
+## Submit work
+
+Use `kubectl create -f examples/offload-check.yaml` for a full readback test.
+It temporarily uses 6 GiB plus a CUDA context. The scheduler reserves an
+estimate of 7000 MiB. The Job writes a known byte across the allocation and
+checks every 64 MiB chunk. Queue ordinary jobs the same way, adjusting the
+image digest, peak estimate, command and limits.
+
+Small jobs use spare memory first. Only managed gpu-batch Jobs can trigger
+parking. After at least 60 seconds of sampled inactivity, the controller
+can choose one eligible resident if it would make the Job fit. It requires
+four Ready resident allocations and a spare time slice. Sampling normally
+runs every 20 seconds and can miss activity between observations. JEV
+requests during parking can stall for the full Job duration or time out.
+The 300-second Job deadline excludes queue time. Stuck termination, loss
+of telemetry or insufficient restore memory can extend the outage.
+
+The GitOps chart setting `offloadResidents` orders eligible registered
+Deployments by namespace/name. Only knowledge/jev is enabled and requires
+two compute processes. Do not assume a new workload tolerates CUDA stalls.
+The worker verifies a Pod UID against NVML and Linux cgroups, opens pidfds,
+locks the group, checkpoints into one 10 GiB pinned allocation and restores
+in reverse order before unlocking. The worker retains the pool for 30 idle
+minutes. The CUDA context itself consumes about 154 MiB on this driver.
+The controller rechecks telemetry and the Job UID before release. Only the
+selected Job gets temporary credit for parked capacity. The controller
+polls about once per second while parked and restores when no managed Job
+is active or draining and no nonterminal batch Pod remains.
+
+## Build and trust boundary
+
+Build the Go controller with `./build-image.sh`. Build the worker on Linux
+with CUDA 13.5 headers and driver libraries. Validation used headers from
+nvidia-cuda-runtime 13.5.76 and nvidia-nvml-dev 13.5.79.
+
+```sh
+make CUDA_INC=/path/to/nvidia/cu13/include checkpoint/keeper
+podman build -f Keeperfile -t localhost/grm-keeper .
+```
+
+The separate worker has a read-only root filesystem, default seccomp,
+no API token and deny-all networking. For cross-UID CUDA operations it
+runs as UID 0 with host PID visibility, SYS_PTRACE, DAC_OVERRIDE and an
+unconfined AppArmor profile. These are powerful node permissions. Keep
+host mounts restricted to trusted administrators. Only UID 54321 can issue
+requests over the local socket. There is no remote checkpoint endpoint.
+
+Controller restarts preserve the worker and its pool. The worker has a
+360-second fallback restore if enough GPU memory is available. Loss of
+the worker itself while parked requires operator recovery. An active
+marker blocks a replacement worker until the old workload has been
+recreated and the marker cleared. Never clear a live checkpoint. Follow
+the homelab chart README for incident response. No forced worker death
+or driver failure was tested against production.

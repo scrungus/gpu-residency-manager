@@ -98,7 +98,7 @@ func preview(s snapshot) string {
 	case s.Transition:
 		return "wait: GPU workload starting or terminating"
 	case s.FreeMiB-headroom(s) < j.MiB:
-		return "wait: insufficient VRAM; all workloads protected"
+		return "wait: insufficient spare VRAM; controller evaluates offload separately"
 	default:
 		return "fits current slot and VRAM snapshot; observe only"
 	}

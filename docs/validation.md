@@ -2,7 +2,7 @@
 
 Tested on one RTX 4070 with 12,282 MiB visible VRAM, Ubuntu kernel
 7.0.0-48-generic, NVIDIA 620.73.04, CUDA headers 13.5.76, Go 1.26.8 and
-k3s v1.37.4+k3s1. No live application was checkpointed.
+k3s v1.37.4+k3s1. The initial benchmarks below used disposable targets. See the final section for subsequent live trials.
 
 ## Live read-only check
 
@@ -133,3 +133,27 @@ effective budget was 1163 MiB.
 
 These are functional checks. VRAM estimates and free-memory samples cannot
 guarantee isolation under load. Automatic checkpointing remains disabled.
+
+## Live offload, 21 December 2026
+
+The in-container experiment encountered AppArmor denial and later CUDA
+error 304 during checkpoint. The scorer restarted and both probes passed
+after warm-up. We reverted those application changes. The node worker
+below ran with JEV back on its stock security settings. It pinned 10240
+MiB in 2531.3 ms once. Each JEV checkpoint saved 8908 MiB and freed
+8918 MiB. Free GPU memory rose from 2826 to 11744 MiB.
+
+| Run | Checkpoint ms | Restore ms | Result |
+|---|---:|---:|---|
+| Supervised JEV pair | 462.6 | 467.5 | Same two PIDs, both probes passed |
+| Separate Python CUDA Pod | 67.0 | 74.2 | 216 MiB saved, 64 MiB verified |
+| Automatic gpu-offload-hss74 | 527.7 | 471.1 | 6442450944 bytes verified |
+| Controller restart during gpu-recovery-hlpg6 | 499.2 | 513.5 | Intentional exit 42, restored automatically |
+
+For the successful Job the controller logged parking at 20:36:48 UTC,
+release at 20:36:49 and restoration at 20:37:00. The Job ran for nine
+seconds. For the failure test, deletion of the controller Pod occurred
+while the competing Python process held 6298 MiB. The new controller
+restored JEV at 20:38:24. Qwen returned 5 and Winnow chose yes after
+both runs. These are single observations, not latency guarantees.
+See [operating notes](parking.md) for known limitations.

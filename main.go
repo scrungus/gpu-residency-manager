@@ -22,7 +22,7 @@ func display(s snapshot) {
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		fmt.Printf("  protected  %s (%d slot)\n", n, s.Pods[n])
+		fmt.Printf("  allocated  %s (%d slot)\n", n, s.Pods[n])
 	}
 	for _, p := range s.Processes {
 		fmt.Printf("  CUDA %6d  %5d MiB  %s  %s\n", p.PID, p.UsedMiB, p.Owner, p.Name)

@@ -4,7 +4,7 @@ Goal: make room for bounded batch work on one RTX 4070 while keeping existing
 services responsive. Use one service, NVIDIA's driver and the existing k3s
 cluster. No new scheduler, model runtime or external queue.
 
-The [live admission and submission guide](../README.md) supersedes the original staging sequence below. Enforcement and spare-capacity release are live. Checkpoint recovery remains experimental.
+The [live admission and submission guide](../README.md) supersedes the original staging sequence below. Enforcement, spare-capacity release and JEV parking are live. See [current operating notes](parking.md).
 
 ## 1. Observe without changing admission
 

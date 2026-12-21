@@ -52,7 +52,7 @@ func TestPreview(t *testing.T) {
 	}
 	s.Allocatable++
 	s.FreeMiB = reserveMiB + 511
-	if !strings.Contains(preview(s), "protected") {
+	if !strings.Contains(preview(s), "insufficient spare VRAM") {
 		t.Fatal(preview(s))
 	}
 	s.FreeMiB++
