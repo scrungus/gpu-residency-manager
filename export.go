@@ -12,6 +12,20 @@ import (
 	"time"
 )
 
+var keeperUp, restorePending atomic.Bool
+var parkFailures atomic.Uint64
+
+func health() string {
+	var up, pending int
+	if keeperUp.Load() {
+		up = 1
+	}
+	if restorePending.Load() {
+		pending = 1
+	}
+	return fmt.Sprintf("grm_keeper_up %d\ngrm_restore_pending %d\ngrm_park_deferred_total %d\n", up, pending, parkFailures.Load())
+}
+
 func metrics(s snapshot) string {
 	var b strings.Builder
 	gauge := func(name string, n int) { fmt.Fprintf(&b, "grm_%s %d\n", name, n) }
@@ -38,6 +52,13 @@ func metrics(s snapshot) string {
 	gauge("decoder_percent", s.DecodePct)
 	gauge("compute_processes", len(s.Processes))
 	gauge("suspended_jobs", len(s.Queue))
+	oldest := 0
+	for _, j := range s.Queue {
+		if !j.Created.IsZero() {
+			oldest = max(oldest, int(s.At.Sub(j.Created).Seconds()))
+		}
+	}
+	gauge("oldest_wait_seconds", oldest)
 	if len(s.Queue) > 0 {
 		gauge("head_request_bytes", s.Queue[0].MiB<<20)
 	}
@@ -72,7 +93,7 @@ func serve(ctx context.Context, addr string, interval time.Duration) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		io.WriteString(w, cache.Load().(string))
+		io.WriteString(w, cache.Load().(string)+health())
 	})
 	server := http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	go func() {

@@ -18,7 +18,20 @@
 #include <time.h>
 #include <unistd.h>
 #define M (1024UL * 1024)
+#include <linux/magic.h>
+#include <sys/file.h>
+#include <sys/vfs.h>
+#ifdef GRM_TEST_CHILD
+#define CAP (512 * M)
+#define STATE "."
+#define MARK "active"
+#else
 #define CAP (10240 * M)
+#define STATE "/checkpoint"
+#define MARK "/run/grm/active"
+#endif
+#define DATA STATE "/data"
+#define RECORD STATE "/record"
 static const struct sockaddr_un addr = {.sun_family = AF_UNIX,
                                         .sun_path = "/run/grm/keeper.sock"};
 static char *pool;
@@ -29,6 +42,8 @@ static int ready;
 static struct worker {
   int pid, fd;
   size_t off, len;
+  unsigned long long start;
+  char container[65];
 } w[32];
 static int count;
 static char target[37];
@@ -53,7 +68,7 @@ static size_t avail(void) {
   size_t f, t;
   return OK(cuMemGetInfo(&f, &t)) ? f : 0;
 }
-static int allocate(void) {
+static int allocate(int reuse) {
   if (pool)
     return 1;
   FILE *f = fopen("/proc/meminfo", "r");
@@ -65,7 +80,7 @@ static int allocate(void) {
     if (sscanf(line, "MemAvailable: %lu", &kb) == 1)
       break;
   fclose(f);
-  if (kb < (CAP + 12288 * M) / 1024)
+  if (!reuse && kb < (CAP + 12288 * M) / 1024)
     return 0;
   double t = now();
   if (!ready) {
@@ -75,8 +90,18 @@ static int allocate(void) {
       return 0;
     ready = 1;
   }
-  void *p = mmap(NULL, CAP, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
-                 -1, 0);
+  struct statfs fs;
+  if (statfs(STATE, &fs) || fs.f_type != TMPFS_MAGIC)
+    die("checkpoint volume must be tmpfs");
+  int fd = open(
+      DATA, O_RDWR | O_NOFOLLOW | O_CLOEXEC | (reuse ? 0 : O_CREAT | O_TRUNC),
+      0600);
+  struct stat st;
+  if (fd < 0 || (!reuse && ftruncate(fd, CAP)) || fstat(fd, &st) ||
+      st.st_size != CAP)
+    die("checkpoint backing unavailable");
+  void *p = mmap(NULL, CAP, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  close(fd);
   if (p == MAP_FAILED)
     return 0;
   madvise(p, CAP, MADV_DONTDUMP);
@@ -105,7 +130,34 @@ static int uuid(const char *s) {
   return strlen(s) == 36 && strspn(s, "0123456789abcdef-") == 36 &&
          s[8] == '-' && s[13] == '-' && s[18] == '-' && s[23] == '-';
 }
-static int member(int pid, const char *uid) {
+// Verify the process creation time as well as the Pod and container.
+static unsigned long long started(int pid) {
+  char path[64], buf[4096];
+  snprintf(path, sizeof path, "/proc/%d/stat", pid);
+  FILE *f = fopen(path, "r");
+  if (!f)
+    return 0;
+  size_t n = fread(buf, 1, sizeof buf - 1, f);
+  fclose(f);
+  buf[n] = 0;
+  char *end = strrchr(buf, ')');
+  if (!end)
+    return 0;
+  char *save = NULL, *t = strtok_r(end + 1, " ", &save);
+  for (int field = 3; field < 22 && t; field++)
+    t = strtok_r(NULL, " ", &save);
+  return t ? strtoull(t, NULL, 10) : 0;
+}
+#ifdef GRM_TEST_CHILD
+static pid_t child_only;
+#endif
+static int member(int pid, const char *uid, char *container) {
+#ifdef GRM_TEST_CHILD
+  (void)uid;
+  if (container)
+    memset(container, 0, 65);
+  return pid == child_only;
+#else
   char path[80], line[1024], key[64];
   snprintf(path, sizeof path, "/proc/%d/cgroup", pid);
   snprintf(key, sizeof key, "-pod%s.slice/cri-containerd-", uid);
@@ -118,7 +170,17 @@ static int member(int pid, const char *uid) {
   int match = fgets(line, sizeof line, f) && strstr(line, "kubepods") &&
               strstr(line, key);
   fclose(f);
-  return match;
+  if (!match)
+    return 0;
+  char *id = strstr(line, key) + strlen(key);
+  if (strspn(id, "0123456789abcdef") != 64 || strncmp(id + 64, ".scope", 6))
+    return 0;
+  if (container) {
+    memcpy(container, id, 64);
+    container[64] = 0;
+  }
+  return 1;
+#endif
 }
 static int identify(const char *uid) {
   nvmlDevice_t dev;
@@ -130,7 +192,7 @@ static int identify(const char *uid) {
     return 0;
   for (unsigned j = 0; j < n; j++) {
     int pid = procs[j].pid;
-    if (pid <= 1 || pid == getpid() || !member(pid, uid))
+    if (pid <= 1 || pid == getpid() || !member(pid, uid, NULL))
       continue;
     if (count >= 32)
       return 0;
@@ -140,12 +202,80 @@ static int identify(const char *uid) {
     int i = count++;
     w[i] = (struct worker){.pid = pid, .fd = fd};
     CUprocessState state;
-    if (!alive(i) || !member(pid, uid) ||
+    if (!alive(i) || !member(pid, uid, w[i].container) ||
+        !(w[i].start = started(pid)) ||
         !OK(cuCheckpointProcessGetState(pid, &state)) ||
         state != CU_PROCESS_STATE_RUNNING)
       return 0;
   }
   return count > 0;
+}
+// The journal is published only after every CUDA copy has completed.
+// The memory volume survives a container restart within the same Pod.
+struct journal {
+  char ticket[37], target[37];
+  double since;
+  size_t need;
+  int count;
+  struct worker entries[32];
+};
+static void publish(void) {
+  struct journal j = {.since = since, .need = need, .count = count};
+  memcpy(j.ticket, ticket, 37);
+  memcpy(j.target, target, 37);
+  memcpy(j.entries, w, sizeof w);
+  int fd = open(RECORD ".tmp", O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+  if (fd < 0 || write(fd, &j, sizeof j) != sizeof j || fsync(fd) || close(fd) ||
+      rename(RECORD ".tmp", RECORD))
+    die("checkpoint publication");
+}
+static void resume_checkpoint(void) {
+  FILE *mark = fopen(MARK, "r");
+  if (!mark) {
+    if (errno != ENOENT)
+      die("cannot inspect marker");
+    unlink(RECORD);
+    unlink(DATA);
+    return;
+  }
+  char uid[37], job[37];
+  if (fscanf(mark, "%36s %36s", uid, job) != 2 || !uuid(uid) || !uuid(job))
+    die("invalid marker");
+  fclose(mark);
+  struct journal j;
+  int fd = open(RECORD, O_RDONLY | O_NOFOLLOW);
+  if (fd < 0 || read(fd, &j, sizeof j) != sizeof j || close(fd) ||
+      memcmp(uid, j.target, 37) || memcmp(job, j.ticket, 37) || j.count < 1 ||
+      j.count > 32 || !j.need || j.need > 16384 * M || j.since <= 0 ||
+      j.since > now())
+    die("incomplete checkpoint; preserve marker");
+  size_t end = 0;
+  for (int i = 0; i < j.count; i++) {
+    struct worker *p = &j.entries[i];
+    if (p->pid <= 1 || !p->start || !p->len || p->off != end ||
+        p->len > CAP - end)
+      die("invalid checkpoint entry");
+    end += p->len;
+    p->fd = syscall(SYS_pidfd_open, p->pid, 0);
+    if (p->fd < 0) {
+      if (errno == ESRCH)
+        continue;
+      die("pidfd unavailable");
+    }
+    char id[65];
+    if (started(p->pid) != p->start || !member(p->pid, uid, id) ||
+        memcmp(id, p->container, 65))
+      die("stale process identity");
+  }
+  if (!allocate(1))
+    die("could not re-register checkpoint");
+  memcpy(w, j.entries, sizeof w);
+  count = j.count;
+  since = j.since;
+  need = j.need;
+  memcpy(ticket, j.ticket, 37);
+  memcpy(target, j.target, 37);
+  fprintf(stderr, "keeper reattached ticket=%s workers=%d\n", ticket, count);
 }
 static void transfer(int i, CUcheckpointCustomStorageInfo *info, int restore) {
   if (!info || info->deviceCount != 1)
@@ -174,6 +304,11 @@ static void recover(int locked) {
       continue;
     if (!OK(cuCheckpointProcessGetState(w[i].pid, &state)))
       die("worker lost");
+    if (state == CU_PROCESS_STATE_RUNNING) {
+      close(w[i].fd);
+      w[i].fd = -1;
+      continue;
+    }
     if (state == CU_PROCESS_STATE_LOCKED)
       continue;
     if (state != CU_PROCESS_STATE_CHECKPOINTED || !w[i].len)
@@ -191,18 +326,21 @@ static void recover(int locked) {
           locked, 1000 * (now() - t));
   clear();
   strcpy(ticket, "idle");
-  unlink("/run/grm/active");
+  if (unlink(MARK) && errno != ENOENT)
+    die("marker cleanup");
+  unlink(RECORD);
   last = now();
 }
 static void park(const char *uid, const char *id) {
-  if (!allocate())
+  last = now();
+  if (!allocate(0))
     return;
   double t = now();
   size_t before = avail();
   int locked = 0;
   if (!before || !identify(uid))
     goto fail;
-  int mark = open("/run/grm/active", O_CREAT | O_EXCL | O_WRONLY, 0600);
+  int mark = open(MARK, O_CREAT | O_EXCL | O_WRONLY, 0600);
   if (mark < 0)
     die("stale checkpoint marker");
   if (dprintf(mark, "%s %s\n", uid, id) < 0 || fsync(mark))
@@ -226,10 +364,12 @@ static void park(const char *uid, const char *id) {
   size_t after = avail();
   if (after <= before)
     goto fail;
-  need = after - before + 256 * M;
+  size_t total = w[count - 1].off + w[count - 1].len;
+  need = (after - before > total ? after - before : total) + 256 * M;
   since = now();
   strcpy(ticket, id);
   strcpy(target, uid);
+  publish();
   fprintf(stderr, "keeper parked=%s saved_mib=%zu freed_mib=%zu park_ms=%.1f\n",
           ticket, (w[count - 1].off + w[count - 1].len) / M,
           (after - before) / M, 1000 * (since - t));
@@ -265,9 +405,12 @@ static void stop(int sig) {
   stopping = 1;
 }
 int main(void) {
-  if (nvmlInit() != NVML_SUCCESS || !access("/run/grm/active", F_OK))
-    die("NVML unavailable or lost checkpoint, check target before clearing "
-        "marker");
+  int lease = open("/run/grm/lease", O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
+  if (lease < 0 || flock(lease, LOCK_EX | LOCK_NB))
+    die("exclusive worker lease unavailable");
+  if (nvmlInit() != NVML_SUCCESS)
+    die("NVML unavailable");
+  resume_checkpoint();
   signal(SIGTERM, stop);
   signal(SIGINT, stop);
   signal(SIGPIPE, SIG_IGN);
@@ -285,7 +428,9 @@ int main(void) {
         live += alive(i);
       if (!live) {
         clear();
-        unlink("/run/grm/active");
+        if (unlink(MARK) && errno != ENOENT)
+          die("marker cleanup");
+        unlink(RECORD);
         strcpy(ticket, "idle");
         last = now();
         continue;
@@ -297,6 +442,7 @@ int main(void) {
     } else if (pool && last && now() - last > 1800) {
       if (OK(cuMemHostUnregister(pool))) {
         munmap(pool, CAP);
+        unlink(DATA);
         pool = NULL;
       }
     }

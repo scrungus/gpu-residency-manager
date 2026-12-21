@@ -21,3 +21,6 @@ recovery: checkpoint/recovery
 
 checkpoint/keeper: checkpoint/keeper.c
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I$(CUDA_INC) $< -lcuda -l:libnvidia-ml.so.1 -o $@
+
+checkpoint/keeper_test: checkpoint/keeper_test.c checkpoint/keeper.c
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I$(CUDA_INC) $< -lcuda -l:libnvidia-ml.so.1 -o $@

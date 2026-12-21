@@ -135,22 +135,28 @@ func reconcile(ctx context.Context, s snapshot) bool {
 		return false
 	}
 	ticket, pinned, target, err := keeper(ctx, noUID, "status", "-")
+	keeperUp.Store(err == nil)
 	if err != nil {
 		log.Printf("keeper unavailable, pausing releases: %v", err)
 		sample.Store(nil)
 		return false
 	}
 	s.Pinned = pinned
+	if ticket == idle {
+		restorePending.Store(false)
+	}
 	if ticket != idle {
 		s.Parked = ticket
 		s.Target = target
 		sample.Store(&s)
 		if borrowerDone(s, ticket, target) {
+			restorePending.Store(true)
 			sample.Store(nil)
 			got, _, _, e := keeper(ctx, target, "restore", ticket)
 			if e != nil || got != idle {
 				log.Printf("restore pending for %s: %v", ticket, e)
 			} else {
+				restorePending.Store(false)
 				log.Printf("restored pod=%s after job=%s", target, ticket)
 			}
 		}
@@ -169,6 +175,7 @@ func reconcile(ctx context.Context, s snapshot) bool {
 	sample.Store(nil)
 	got, _, owner, e := keeper(ctx, uid, "park", q.UID)
 	if e != nil || got != q.UID || owner != uid {
+		parkFailures.Add(1)
 		log.Printf("park deferred for %s: %v", q.Name, e)
 		return e != nil || got != idle
 	}

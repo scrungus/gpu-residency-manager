@@ -148,3 +148,25 @@ func TestReservationProtection(t *testing.T) {
 		t.Fatal("missing resident")
 	}
 }
+
+func TestFailClosedWithoutKeeperOrOwner(t *testing.T) {
+	if budget(nil, 1, "") == nil {
+		t.Fatal("missing telemetry")
+	}
+	p := pod{}
+	p.Metadata.OwnerReferences = []reference{{Controller: true, Kind: "ReplicaSet", UID: "owner", Name: "rs"}}
+	c := container{Name: "scorer"}
+	c.Resources.Limits = map[string]string{gpuKey: "1"}
+	p.Spec.Containers = []container{c}
+	r := admissionRequest{Operation: "CREATE", Namespace: "knowledge", Object: raw(t, p)}
+	r.Resource.Resource = "pods"
+	r.UserInfo.Username = controller + "replicaset-controller"
+	missing := func(context.Context, string, string, string, any) error { return context.DeadlineExceeded }
+	if validate(context.Background(), r, missing, nil) == nil {
+		t.Fatal("owner lookup failure accepted")
+	}
+	r.UserInfo.Username = "unexpected"
+	if validate(context.Background(), r, nil, nil) == nil {
+		t.Fatal("unexpected controller accepted")
+	}
+}

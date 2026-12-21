@@ -117,3 +117,15 @@ func TestMetrics(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestQueueHealth(t *testing.T) {
+	now := time.Now()
+	s := snapshot{At: now, Queue: []request{{Created: now.Add(-time.Minute)}, {Created: now.Add(-12 * time.Minute)}}}
+	if !strings.Contains(metrics(s), "grm_oldest_wait_seconds 720\n") {
+		t.Fatal("oldest queued job hidden by priority")
+	}
+	s.Queue = nil
+	if !strings.Contains(metrics(s), "grm_oldest_wait_seconds 0\n") {
+		t.Fatal("stale queue age")
+	}
+}

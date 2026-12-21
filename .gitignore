@@ -4,3 +4,4 @@
 /checkpoint/replica
 /checkpoint/recovery
 /checkpoint/keeper
+/checkpoint/keeper_test

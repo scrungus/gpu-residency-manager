@@ -1,0 +1,36 @@
+{"round": 0, "mode": "serial", "qwen": 13.11, "winnow": 52.97, "image_io": 119.22, "plex": 425.71, "jellyfin": 383.39}
+{"round": 0, "mode": "parallel", "qwen": 13.07, "winnow": 43.81, "image_io": 123.51, "plex": 607.56, "jellyfin": 561.08}
+{"round": 0, "mode": "extra_poll", "qwen": 13.3, "winnow": 43.52, "image_io": 126.19, "plex": 593.74, "jellyfin": 557.2, "poll": 306.72}
+{"round": 1, "mode": "extra_poll", "qwen": 13.16, "winnow": 45.49, "image_io": 127.0, "plex": 597.72, "jellyfin": 564.67, "poll": 313.65}
+{"round": 1, "mode": "parallel", "qwen": 13.04, "winnow": 43.5, "image_io": 123.71, "plex": 580.17, "jellyfin": 556.08}
+{"round": 1, "mode": "serial", "qwen": 12.53, "winnow": 43.53, "image_io": 121.28, "plex": 408.61, "jellyfin": 364.42}
+{"round": 2, "mode": "serial", "qwen": 12.73, "winnow": 44.25, "image_io": 120.33, "plex": 423.37, "jellyfin": 397.76}
+{"round": 2, "mode": "parallel", "qwen": 13.18, "winnow": 45.54, "image_io": 123.66, "plex": 629.56, "jellyfin": 587.95}
+{"round": 2, "mode": "extra_poll", "qwen": 13.11, "winnow": 46.42, "image_io": 124.56, "plex": 596.96, "jellyfin": 574.77, "poll": 320.08}
+{"round": 3, "mode": "extra_poll", "qwen": 13.1, "winnow": 44.7, "image_io": 126.11, "plex": 587.21, "jellyfin": 570.39, "poll": 312.66}
+{"round": 3, "mode": "parallel", "qwen": 13.39, "winnow": 45.2, "image_io": 123.56, "plex": 586.66, "jellyfin": 546.56}
+{"round": 3, "mode": "serial", "qwen": 12.75, "winnow": 43.85, "image_io": 121.18, "plex": 398.9, "jellyfin": 369.98}
+{"round": 4, "mode": "serial", "qwen": 13.15, "winnow": 43.56, "image_io": 120.78, "plex": 406.85, "jellyfin": 389.49}
+{"round": 4, "mode": "parallel", "qwen": 13.09, "winnow": 47.52, "image_io": 121.95, "plex": 611.46, "jellyfin": 563.17}
+{"round": 4, "mode": "extra_poll", "qwen": 13.7, "winnow": 47.02, "image_io": 126.09, "plex": 630.33, "jellyfin": 589.2, "poll": 313.39}
+{"round": 5, "mode": "extra_poll", "qwen": 13.18, "winnow": 44.94, "image_io": 127.72, "plex": 596.2, "jellyfin": 560.83, "poll": 306.6}
+{"round": 5, "mode": "parallel", "qwen": 13.29, "winnow": 46.23, "image_io": 126.27, "plex": 591.43, "jellyfin": 549.39}
+{"round": 5, "mode": "serial", "qwen": 12.77, "winnow": 43.08, "image_io": 122.44, "plex": 423.77, "jellyfin": 381.89}
+{"round": 6, "mode": "serial", "qwen": 12.98, "winnow": 45.91, "image_io": 125.57, "plex": 422.46, "jellyfin": 398.4}
+{"round": 6, "mode": "parallel", "qwen": 13.25, "winnow": 47.67, "image_io": 125.09, "plex": 645.11, "jellyfin": 607.28}
+{"round": 6, "mode": "extra_poll", "qwen": 13.28, "winnow": 46.52, "image_io": 128.14, "plex": 607.55, "jellyfin": 566.67, "poll": 318.0}
+{"round": 7, "mode": "extra_poll", "qwen": 13.14, "winnow": 45.03, "image_io": 134.5, "plex": 617.27, "jellyfin": 585.83, "poll": 336.31}
+{"round": 7, "mode": "parallel", "qwen": 12.94, "winnow": 45.86, "image_io": 123.85, "plex": 586.4, "jellyfin": 552.97}
+{"round": 7, "mode": "serial", "qwen": 12.76, "winnow": 44.25, "image_io": 120.27, "plex": 427.43, "jellyfin": 388.64}
+{"round": 8, "mode": "serial", "qwen": 12.94, "winnow": 44.22, "image_io": 120.07, "plex": 416.77, "jellyfin": 386.38}
+{"round": 8, "mode": "parallel", "qwen": 13.14, "winnow": 45.59, "image_io": 124.49, "plex": 618.28, "jellyfin": 581.79}
+{"round": 8, "mode": "extra_poll", "qwen": 13.31, "winnow": 46.02, "image_io": 127.06, "plex": 619.45, "jellyfin": 580.26, "poll": 310.7}
+{"round": 9, "mode": "extra_poll", "qwen": 13.3, "winnow": 45.67, "image_io": 125.96, "plex": 627.5, "jellyfin": 587.1, "poll": 310.43}
+{"round": 9, "mode": "parallel", "qwen": 13.07, "winnow": 45.82, "image_io": 122.45, "plex": 592.44, "jellyfin": 569.76}
+{"round": 9, "mode": "serial", "qwen": 13.02, "winnow": 44.34, "image_io": 123.65, "plex": 432.43, "jellyfin": 388.88}
+{"round": 10, "mode": "serial", "qwen": 13.06, "winnow": 45.13, "image_io": 121.16, "plex": 431.19, "jellyfin": 398.79}
+{"round": 10, "mode": "parallel", "qwen": 13.24, "winnow": 45.28, "image_io": 124.64, "plex": 611.01, "jellyfin": 596.62}
+{"round": 10, "mode": "extra_poll", "qwen": 13.36, "winnow": 47.28, "image_io": 126.02, "plex": 629.92, "jellyfin": 592.94, "poll": 310.42}
+{"round": 11, "mode": "extra_poll", "qwen": 13.47, "winnow": 46.08, "image_io": 127.53, "plex": 605.04, "jellyfin": 569.17, "poll": 312.73}
+{"round": 11, "mode": "parallel", "qwen": 12.9, "winnow": 45.29, "image_io": 123.29, "plex": 605.36, "jellyfin": 561.46}
+{"round": 11, "mode": "serial", "qwen": 12.72, "winnow": 43.39, "image_io": 121.44, "plex": 405.43, "jellyfin": 373.91}

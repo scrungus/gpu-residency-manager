@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# All submitted objects are synthetic server dry runs. No workload is created.
+set -eu
+check() {
+  local label="$1" expected="$2" spec="$3" output
+  if output=$(kubectl create --dry-run=server -f - 2>&1 <<YAML
+apiVersion: v1
+kind: Pod
+metadata: {name: grm-policy-test, namespace: default}
+spec:
+  restartPolicy: Never
+  containers:
+    - {name: test, image: busybox}
+  $spec
+YAML
+); then
+    test "$expected" = allow || { echo "$label unexpectedly accepted"; exit 1; }
+  else
+    test "$expected" != allow && grep -Fq "$expected" <<<"$output" || { echo "$output"; exit 1; }
+  fi
+  echo "$label OK"
+}
+check cpu allow ''
+check runtime 'GRM:' 'runtimeClassName: nvidia'
+check device 'GRM:' 'volumes: [{name: device, hostPath: {path: /dev/nvidia0}}]'
+check control 'grm-device-boundary' 'volumes: [{name: control, hostPath: {path: /var/lib/grm-control}}]'
+check init 'GRM:' 'initContainers: [{name: init, image: busybox, resources: {limits: {nvidia.com/gpu: 1}}}]'
+kubectl get validatingwebhookconfiguration grm-admission -o json | jq -e '.webhooks|length==2 and all(.[];.failurePolicy=="Fail" and (.clientConfig.caBundle|length)>0)' >/dev/null
+echo 'Both webhooks configured to fail closed'
