@@ -34,8 +34,8 @@ privileged workloads and device access implicit in images or runtime defaults
 as trusted. Estimates cannot prevent a process from consuming excess VRAM.
 ## Automatic offload
 
-The live controller can park JEV for a queued Job that exceeds the spare
-budget. See [operating notes](docs/parking.md) and the
+The live controller can park an eligible CUDA Pod from any admitted GPU user for a
+queued Job that exceeds the spare budget. See [operating notes](docs/parking.md) and the
 [6 GiB validation Job](examples/offload-check.yaml). Running this example
 can temporarily block both JEV models.
 
@@ -60,7 +60,8 @@ service is started. Watch mode polls until Ctrl+C. A failed sample resets
 the quiet timer. Use finite samples for scripts that should fail on an error.
 
 A slot is a Kubernetes device-plugin allocation. It does not represent a
-fixed share of physical VRAM. Four residents share the card with one spare slot.
+fixed share of physical VRAM. Four residents share the card
+with one ordinary slot and one checkpoint borrower slot.
 Offloading a process does not return the Pod's slot. The preview deducts
 1536 MiB plus the unused portion of a 9216 MiB JEV budget.
 Compute, encode and decode utilisation are sampled across the whole card.

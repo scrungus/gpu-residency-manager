@@ -17,24 +17,35 @@ image digest, peak estimate, command and limits.
 
 Small jobs use spare memory first. Only managed gpu-batch Jobs can trigger
 parking. After at least 60 seconds of sampled inactivity, the controller
-can choose one eligible resident if it would make the Job fit. It requires
+can choose one eligible GPU Pod if it would make the Job fit. It requires
 four Ready resident allocations and a spare time slice. Sampling normally
-runs every 20 seconds and can miss activity between observations. JEV
+runs every 20 seconds and can miss activity between observations. Application
 requests during parking can stall for the full Job duration or time out.
 The 300-second Job deadline excludes queue time. Stuck termination, loss
 of telemetry or insufficient restore memory can extend the outage.
 
-The GitOps chart setting `offloadResidents` orders eligible registered
-Deployments by namespace/name. Only knowledge/jev is enabled and requires
-two compute processes. Do not assume a new workload tolerates CUDA stalls.
+The live GitOps chart sets `offloadResidents: ["*"]` to consider every
+Ready GPU allocation. This covers Plex, Jellyfin, image protection, JEV,
+notebooks, ARC and managed Jobs. Selection uses the smallest sufficient
+CUDA group, breaking ties by Pod UID. A Pod must be at least 60 seconds
+old. JEV requires both model processes. Pure video engines and processes
+outside allocated Pods are excluded. There is one outstanding checkpoint.
+
+A sixth logical slot allows an idle fifth user to retain its allocation.
+When a managed Job is running, only that Job can lend to a higher-priority
+queued Job, subject to the lender having the borrower's entire deadline
+plus 30 seconds remaining. Kubernetes keeps charging the lender's clock.
+For a live test, create examples/lender.yaml first. Once it is Running,
+create examples/borrower.yaml. Check both Job logs and the worker log.
+
 The worker verifies a Pod UID against NVML and Linux cgroups, opens pidfds,
 locks the group, checkpoints into one 10 GiB pinned allocation and restores
 in reverse order before unlocking. The worker retains the pool for 30 idle
 minutes. The CUDA context itself consumes about 154 MiB on this driver.
 The controller rechecks telemetry and the Job UID before release. Only the
 selected Job gets temporary credit for parked capacity. The controller
-polls about once per second while parked and restores when no managed Job
-is active or draining and no nonterminal batch Pod remains.
+polls about once per second while parked and restores once the borrower
+is terminal or deleted and its Pods have exited.
 
 ## Build and trust boundary
 

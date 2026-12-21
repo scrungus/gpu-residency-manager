@@ -157,3 +157,19 @@ while the competing Python process held 6298 MiB. The new controller
 restored JEV at 20:38:24. Qwen returned 5 and Winnow chose yes after
 both runs. These are single observations, not latency guarantees.
 See [operating notes](parking.md) for known limitations.
+
+## All-user parking, 21 December 2026
+
+The live controller reported GRM_OFFLOAD=* with six logical allocations.
+All 14 Go tests passed with the race detector. Synthetic selection cases
+covered each resident, both ARC namespaces, JupyterHub and batch lending.
+The live non-JEV test used examples/lender.yaml followed by
+examples/borrower.yaml. The borrower requested 640 MiB when 444 MiB was
+available above reserve. At 20:52:32 UTC GRM parked gpu-lender-h6lqx
+(PID 653096), saved 536 MiB and freed 541 MiB in 104.2 ms. Both Pods held
+their allocations, filling all six slots. The borrower verified 67108864
+bytes. GRM restored the same lender PID in 81.6 ms at 20:52:42 and the
+lender verified all 402653184 bytes. JEV retained both PIDs, answered
+both probes, and all four resident Pods stayed Ready without restarts.
+The remaining applications were tested for policy selection only. Their
+individual CUDA, video and request-timeout behavior was not exercised.
