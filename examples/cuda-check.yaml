@@ -1,0 +1,60 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  namespace: gpu-batch
+  generateName: gpu-cuda-
+  labels:
+    gpu.homelab/managed: "true"
+  annotations:
+    gpu.homelab/vram-mib: "512"
+    gpu.homelab/priority: high
+spec:
+  suspend: true
+  parallelism: 1
+  completions: 1
+  activeDeadlineSeconds: 120
+  ttlSecondsAfterFinished: 45
+  backoffLimit: 0
+  template:
+    spec:
+      automountServiceAccountToken: false
+      runtimeClassName: nvidia
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 54321
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: check
+          image: registry.lab/knowledge/index@sha256:96fc9187c365290fb845aed9ecd519543108bb84fb7344cee711732f963eeabd
+          command: [python3, -I, -c]
+          args:
+            - |
+              import ctypes as c
+              cuda = c.CDLL('libcuda.so.1')
+              def check(fn, *args):
+                  rc = fn(*args)
+                  if rc:
+                      raise RuntimeError(fn.__name__, rc)
+              check(cuda.cuInit, 0)
+              ctx, ptr = c.c_void_p(), c.c_uint64()
+              size = c.c_size_t(64 << 20)
+              check(cuda.cuDevicePrimaryCtxRetain, c.byref(ctx), 0)
+              check(cuda.cuCtxSetCurrent, ctx)
+              check(cuda.cuMemAlloc_v2, c.byref(ptr), size)
+              check(cuda.cuMemsetD8_v2, ptr, 165, size)
+              buf = c.create_string_buffer(size.value)
+              check(cuda.cuMemcpyDtoH_v2, buf, ptr, size)
+              check(cuda.cuMemFree_v2, ptr)
+              if buf.raw.count(165) != size.value:
+                  raise ValueError('VRAM readback failed')
+              print('Verified', size.value, 'bytes')
+          env:
+            - {name: NVIDIA_DRIVER_CAPABILITIES, value: 'compute,utility'}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: "1", memory: 512Mi, nvidia.com/gpu: 1}

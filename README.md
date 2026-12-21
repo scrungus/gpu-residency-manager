@@ -1,8 +1,38 @@
 # GPU residency manager
 
-A read-only GPU monitor and Job preview for a single Linux k3s node, plus an
+GPU admission and a suspended Job queue for one Linux k3s node, plus an
 isolated CUDA checkpoint benchmark. [Rollout plan](docs/plan.md) ·
 [Hardware test results](docs/validation.md)
+
+## Submit GPU work
+
+Use [the complete Job](examples/gpu-check.yaml) as a template. Replace the
+image with a digest, command, resource limits and peak VRAM estimate. A
+[CUDA readback example](examples/cuda-check.yaml) uses the local JEV image.
+
+```sh
+kubectl create -f examples/gpu-check.yaml
+kubectl -n gpu-batch get jobs,pods -w
+# Use the generated Job name
+kubectl -n gpu-batch logs job/<name>
+```
+
+Submit suspended, single-worker Jobs in gpu-batch. The live controller polls
+about every 20 seconds. It checks the queue head against fresh telemetry,
+the four Ready resident Pods and one free slot, then samples free VRAM again
+before patching the Job. It rechecks capacity at Pod admission. Only GRM can
+release these Jobs. Set a 1–300 second active deadline, zero retries and a
+1–3600 second TTL for Kubernetes cleanup. Suspended time is unbounded. An
+oversized head blocks smaller jobs at equal or lower priority. Cancel with
+`kubectl -n gpu-batch delete job <name>`.
+
+The gate checks explicit GPU allocations, NVIDIA runtime, device paths and
+visible-device environment requests. Utility pods in monitoring and
+kube-system are exempt from the latter checks. JupyterHub and ARC retain
+specific service-account routes with capacity checks. Treat host access,
+privileged workloads and device access implicit in images or runtime defaults
+as trusted. Estimates cannot prevent a process from consuming excess VRAM.
+No automatic offload, eviction or pinned pool is enabled.
 
 ## Check the node
 
@@ -25,17 +55,17 @@ service is started. Watch mode polls until Ctrl+C. A failed sample resets
 the quiet timer. Use finite samples for scripts that should fail on an error.
 
 A slot is a Kubernetes device-plugin allocation. It does not represent a
-fixed share of physical VRAM. At four of four slots, even a tiny Job waits.
+fixed share of physical VRAM. Four residents share the card with one spare slot.
 Offloading a process does not return the Pod's slot. The preview deducts
-1536 MiB of VRAM headroom. This is an initial policy, not an isolation boundary.
+1536 MiB plus the unused portion of a 9216 MiB JEV budget.
 Compute, encode and decode utilisation are sampled across the whole card.
 Brief activity may go unseen. All current Pods stay protected.
 
 ## Queue preview
 
 Use `--request-mib` to test a single hypothetical job without creating it.
-The live preview reads Jobs matching `gpu.homelab/managed=true` in any
-namespace. For example, these fields describe a suspended Job.
+The live preview reads Jobs matching `gpu.homelab/managed=true` in
+gpu-batch. For example, these fields describe a suspended Job.
 
 ```yaml
 metadata:
@@ -54,7 +84,7 @@ The template must request one GPU. GPU init containers are unsupported.
 High priority comes first, then normal, then low. Ties use creation time
 and name. Only the first Job is assessed. A running or draining managed
 Job blocks another preview. Terminal Jobs are ignored. Estimates are caller
-supplied. This is not admission enforcement. No Job is unsuspended.
+supplied. The standalone CLI never releases Jobs.
 
 ## Reproduce the tests
 
@@ -89,11 +119,11 @@ allocation, releases it and restores the group in reverse order. Every child
 checks every byte after each restore. This benchmark can target only its
 own disposable children. It is not a production recovery mechanism.
 
-## Live observer
+## Live controller
 
 [GPU Residency on Grafana](https://grafana.lab/d/gpu-residency/gpu-residency)
 uses the homelab repository's `helm/grm-observer` chart. Argo CD reconciles
-the dashboard ConfigMap, PodMonitor and single observer Deployment.
+the dashboard ConfigMap, PodMonitor and single controller Deployment.
 The Prometheus endpoint serves cached measurements. The observer uses
 kubectl and NVIDIA tools every 20 seconds. Failed samples clear the cache
 and report grm_sample_success=0. The dashboard also checks sample freshness.
@@ -108,7 +138,7 @@ To run the same exporter locally on the node without deploying it:
 `./build-image.sh` builds the observer with rootless Podman. It includes only
 the Go binary and a checksum-verified kubectl on a pinned Debian base.
 The chart supplies its service account and projected token path. It grants
-cluster-wide list on nodes, Pods and Jobs and uses host PID visibility to
+cluster-wide node and Pod listing, owner lookups and a gpu-batch Job patch role and uses host PID visibility to
 attribute CUDA processes. This is a trusted monitor with direct NVIDIA device
 visibility, outside slot accounting. The utility setting is not an isolation
 boundary. There is no checkpoint code in the observer image. The application

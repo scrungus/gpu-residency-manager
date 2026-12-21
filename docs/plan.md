@@ -4,6 +4,8 @@ Goal: make room for bounded batch work on one RTX 4070 while keeping existing
 services responsive. Use one service, NVIDIA's driver and the existing k3s
 cluster. No new scheduler, model runtime or external queue.
 
+The [live admission and submission guide](../README.md) supersedes the original staging sequence below. Enforcement and spare-capacity release are live. Checkpoint recovery remains experimental.
+
 ## 1. Observe without changing admission
 
 - Map host CUDA PIDs to Pod UIDs using cgroups. Include GPU reservations
@@ -62,7 +64,7 @@ new work and retain the checkpoint. Start with a 60 s quiet interval and a
 60 s minimum residence after restore. Waiting requests can still time out.
 Do not enable parking for latency-sensitive deployments.
 
-## 4. Enforcement only after a separate rollout decision
+## 4. Enforcement and remaining hardening
 
 Use Kubernetes admission policy and RBAC to restrict GPU Pods and Job updates,
 including direct Pod creation, alternate controllers, runtime selection, device

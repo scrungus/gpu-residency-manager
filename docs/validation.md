@@ -106,3 +106,30 @@ metric aggregation and units.
 fault/control cases and a reduced Qwen server adopted after its CUDA helper
 was killed. The original two-worker byte test and eight-probe replica
 test also passed after the fixture refactor.
+
+## Live GPU admission, 2026-12-21
+
+The validating webhook admitted replacement Pods for JEV, Plex, Jellyfin
+and image protection. All four were Ready with zero restarts after the test.
+Qwen returned 5 for 2 + 3, Winnow selected yes for 5 > 2, Plex identity
+and image protection readiness returned 200 and Jellyfin returned Healthy.
+No representative concurrent transcode or sustained inference benchmark ran.
+
+A CPU dry run passed. Direct GPU and explicit all-device Pods, unsuspended
+submission and manual Job release were denied. The device plugin initially
+failed to create its filesystem watcher. With the host inotify instance
+limit raised from 128 to 512 it registered five logical slots. GRM held work
+while capacity was zero. At 3003 MiB free with JEV using 8912 MiB, the
+effective budget was 1163 MiB.
+
+- gpu-check-rwj5g ran nvidia-smi on the 4070 in 3 seconds after release.
+- gpu-check-pxtsk requested 8000 MiB and remained suspended for 84 seconds
+  until deleted.
+- Higher priority gpu-cuda-drgrh requested 512 MiB and verified all 67108864
+  bytes after a device fill and readback in 3 seconds after release.
+  Kubernetes removed the Job and Pod after the 45-second TTL.
+- All 24 queries on the 14-panel Grafana dashboard returned success.
+  The host passed go vet and uncached race tests.
+
+These are functional checks. VRAM estimates and free-memory samples cannot
+guarantee isolation under load. Automatic checkpointing remains disabled.
