@@ -10,6 +10,7 @@ import (
 const reserveMiB = 1536
 
 type request struct {
+	Deadline int
 	Name     string
 	MiB      int
 	Priority int
@@ -29,6 +30,7 @@ type job struct {
 		Template                                       struct{ Spec podSpec }
 	}
 	Status struct {
+		StartTime  time.Time
 		Active     int
 		Conditions []struct{ Type, Status string }
 	}
@@ -41,6 +43,11 @@ func finished(j job) bool {
 		}
 	}
 	return false
+}
+
+func priorityOf(j job) (int, bool) {
+	n, ok := map[string]int{"low": 0, "": 1, "normal": 1, "high": 2}[j.Metadata.Annotations["gpu.homelab/priority"]]
+	return n, ok
 }
 
 func queue(jobs []job) ([]request, error) {
@@ -61,11 +68,11 @@ func queue(jobs []job) ([]request, error) {
 		if e != nil || n <= 0 {
 			return nil, fmt.Errorf("%s has invalid VRAM estimate", m.key())
 		}
-		priority, ok := map[string]int{"low": 0, "": 1, "normal": 1, "high": 2}[m.Annotations["gpu.homelab/priority"]]
+		priority, ok := priorityOf(j)
 		if !ok {
 			return nil, fmt.Errorf("%s has invalid priority", m.key())
 		}
-		q = append(q, request{m.key(), n, priority, m.CreationTimestamp, m.UID})
+		q = append(q, request{j.Spec.ActiveDeadlineSeconds, m.key(), n, priority, m.CreationTimestamp, m.UID})
 	}
 	sort.Slice(q, func(i, j int) bool {
 		a, b := q[i], q[j]
@@ -84,7 +91,7 @@ func queue(jobs []job) ([]request, error) {
 // override the protected status of existing workloads.
 func preview(s snapshot) string {
 	if s.Busy {
-		return "wait: managed job active or draining"
+		return "managed job active or draining; controller checks checkpoint eligibility separately"
 	}
 	if len(s.Queue) == 0 {
 		return "no managed jobs"

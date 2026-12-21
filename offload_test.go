@@ -39,3 +39,79 @@ func TestCheckpointBudget(t *testing.T) {
 		t.Fatal("replacement must retain cold model capacity")
 	}
 }
+
+func TestAllGPUUsers(t *testing.T) {
+	now := time.Now()
+	s := snapshot{At: now, FreeMiB: 2100, QuietSeconds: 60, Allocatable: 6, Reserved: 4, Pods: map[string]int{}, UIDs: map[string]string{}, PodStarted: map[string]time.Time{}}
+	for name := range residents {
+		s.Pods[name+"-abc-xyz"] = 1
+		s.UIDs[name+"-abc-xyz"] = name
+	}
+	s.Processes = []process{{Owner: "knowledge/jev-abc-xyz", UsedMiB: 3000}, {Owner: "knowledge/jev-abc-xyz", UsedMiB: 6200}}
+	for _, name := range []string{"plex/plex-plex", "jellyfin/jellyfin", "mamas-image-protection/image-protection", "jupyterhub/lab", "arc-exp09/worker", "arc-jobs/worker"} {
+		pod := name + "-abc-xyz"
+		_, fixed := residents[name]
+		if !fixed {
+			s.Reserved++
+			s.Pods[pod] = 1
+			s.UIDs[pod] = name
+		}
+		s.Processes = append(s.Processes, process{Owner: pod, UsedMiB: 720})
+		if got := candidate(s, 800, "*"); got != name {
+			t.Fatalf("%s picked %q", name, got)
+		}
+		if !fixed {
+			if room(&s, 1, now) == nil {
+				t.Fatal("ordinary admission used standby slot")
+			}
+			s.Allocatable = 5
+			if candidate(s, 800, "*") != "" {
+				t.Fatal("missing slot")
+			}
+			s.Allocatable = 6
+			delete(s.Pods, pod)
+			delete(s.UIDs, pod)
+			s.Reserved--
+		}
+		s.Processes = s.Processes[:2]
+	}
+	s.Processes = append(s.Processes, process{Owner: "monitoring/grm-keeper", UsedMiB: 600})
+	if candidate(s, 800, "*") != "knowledge/jev" {
+		t.Fatal("unallocated process selected")
+	}
+}
+
+func TestBatchLending(t *testing.T) {
+	now := time.Now()
+	j := example(t, "lender", "low", 1)
+	j.Spec.Suspend = false
+	j.Spec.ActiveDeadlineSeconds = 300
+	j.Status.Active = 1
+	j.Status.StartTime = now.Add(-time.Minute)
+	s := snapshot{At: now, BatchPod: true, Busy: true, ActiveJobs: map[string]job{"A": j}, BatchOwners: map[string]string{"pod-A": "A"}, Queue: []request{{UID: "B", Priority: 2, Deadline: 60}}}
+	if !canLend(s, "pod-A") || canLend(s, "other") {
+		t.Fatal("wrong lender")
+	}
+	s.Queue[0].Priority = 0
+	if canLend(s, "pod-A") {
+		t.Fatal("equal priority")
+	}
+	s.Queue[0].Priority = 2
+	s.Queue[0].Deadline = 250
+	if canLend(s, "pod-A") {
+		t.Fatal("deadline overrun")
+	}
+	s.ActiveJobs["B"] = job{}
+	if borrowerDone(s, "B", "pod-A") {
+		t.Fatal("borrower still active")
+	}
+	s.BatchOwners["pod-B"] = "B"
+	delete(s.ActiveJobs, "B")
+	if borrowerDone(s, "B", "pod-A") {
+		t.Fatal("orphaned borrower pod")
+	}
+	delete(s.BatchOwners, "pod-B")
+	if !borrowerDone(s, "B", "pod-A") {
+		t.Fatal("lender blocked own restore")
+	}
+}

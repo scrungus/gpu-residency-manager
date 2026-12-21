@@ -88,6 +88,9 @@ type process struct {
 	Owner   string
 }
 type snapshot struct {
+	ActiveJobs                                          map[string]job
+	BatchOwners                                         map[string]string
+	PodStarted                                          map[string]time.Time
 	UIDs                                                map[string]string
 	Parked, Target                                      string
 	BatchPod, Pinned                                    bool
@@ -201,9 +204,13 @@ func collect(ctx context.Context) (snapshot, error) {
 	owners := map[string]string{}
 	s.Pods = map[string]int{}
 	s.UIDs = map[string]string{}
+	s.ActiveJobs = map[string]job{}
+	s.BatchOwners = map[string]string{}
+	s.PodStarted = map[string]time.Time{}
 	for _, p := range pods.Items {
 		if p.Metadata.Namespace == batchNS {
 			s.BatchPod = true
+			s.BatchOwners[p.Metadata.UID] = ownerRef(p.Metadata).UID
 		}
 		if p.Spec.NodeName != node.Metadata.Name {
 			continue
@@ -226,6 +233,7 @@ func collect(ctx context.Context) (snapshot, error) {
 			s.Reserved += count
 			s.Pods[p.Metadata.key()] = count
 			s.UIDs[p.Metadata.key()] = p.Metadata.UID
+			s.PodStarted[p.Metadata.UID] = p.Metadata.CreationTimestamp
 		}
 	}
 	var jobs struct{ Items []job }
@@ -239,6 +247,7 @@ func collect(ctx context.Context) (snapshot, error) {
 		}
 		if !j.Spec.Suspend || j.Status.Active != 0 || j.Metadata.DeletionTimestamp != nil {
 			s.Busy = true
+			s.ActiveJobs[j.Metadata.UID] = j
 			continue
 		}
 		pending = append(pending, j)

@@ -86,7 +86,7 @@ func main() {
 				fmt.Fprintln(os.Stderr, "managed queue already populated")
 				os.Exit(1)
 			}
-			s.Queue = []request{{"hypothetical", *mib, 1, s.At, ""}}
+			s.Queue = []request{{Name: "hypothetical", MiB: *mib, Priority: 1, Created: s.At}}
 		}
 		s.Decision = preview(s)
 		if *asJSON {

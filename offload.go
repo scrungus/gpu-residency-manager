@@ -41,46 +41,88 @@ func keeper(ctx context.Context, pod, operation, jobID string) (ticket string, p
 	return f[0], f[1] == "1", f[2], nil
 }
 
-// An administrator selects eligible Deployments. Resolve the current Pod
-// each time. The worker independently checks its cgroup against NVML.
+// Kubernetes keeps counting a parked Job against its deadline. Only lend
+// from a lower-priority Job with time for the entire borrower and recovery.
+func canLend(s snapshot, target string) bool {
+	if !s.Busy && !s.BatchPod {
+		return true
+	}
+	if target == "" || len(s.Queue) == 0 || len(s.ActiveJobs) != 1 || len(s.BatchOwners) != 1 {
+		return false
+	}
+	owner := s.BatchOwners[target]
+	j, ok := s.ActiveJobs[owner]
+	if owner == "" || !ok || j.Metadata.DeletionTimestamp != nil || j.Status.StartTime.IsZero() || j.Status.Active != 1 {
+		return false
+	}
+	rank, ok := priorityOf(j)
+	q := s.Queue[0]
+	remaining := j.Status.StartTime.Add(time.Duration(j.Spec.ActiveDeadlineSeconds) * time.Second).Sub(s.At)
+	return ok && q.Priority > rank && q.Deadline > 0 && remaining > time.Duration(q.Deadline+30)*time.Second
+}
+
+// A parked Job remains active throughout. Wait specifically for the
+// borrower and its Pods, including Pods draining after cancellation.
+func borrowerDone(s snapshot, ticket, target string) bool {
+	if _, exists := s.ActiveJobs[ticket]; exists {
+		return false
+	}
+	for uid, jobUID := range s.BatchOwners {
+		if uid != target || jobUID == ticket {
+			return false
+		}
+	}
+	return true
+}
+
+// Resolve all admitted GPU allocations each pass. Never target an
+// unallocated process (including the keeper) or a host PID directly.
 func candidate(s snapshot, mb int, allowed string) string {
-	if s.Busy || s.BatchPod || s.QuietSeconds < 60 || s.Transition || mb <= s.FreeMiB-headroom(s) {
+	if s.Parked != "" || s.QuietSeconds < 60 || s.Transition || mb <= s.FreeMiB-headroom(s) || allowed == "" {
 		return ""
 	}
-	check := s
-	check.FreeMiB = s.TotalMiB + headroom(s)
-	if room(&check, mb, time.Now()) != nil {
-		return ""
-	}
-	for _, name := range strings.Split(allowed, ",") {
-		if residents[name] == "" {
+	best := ""
+	smallest := 10241
+	for pod, uid := range s.UIDs {
+		if uid == "" || s.Pods[pod] != 1 || !canLend(s, uid) || s.At.Sub(s.PodStarted[uid]) < 60*time.Second {
 			continue
 		}
-		for pod, uid := range s.UIDs {
-			if !strings.HasPrefix(pod, name+"-") {
-				continue
+		eligible := allowed == "*"
+		for _, name := range strings.Split(allowed, ",") {
+			if residents[name] != "" && strings.HasPrefix(pod, name+"-") {
+				eligible = true
 			}
-			used, n := 0, 0
-			for _, p := range s.Processes {
-				if p.Owner == pod {
-					used += p.UsedMiB
-					n++
-				}
+		}
+		if !eligible {
+			continue
+		}
+		used, n := 0, 0
+		for _, p := range s.Processes {
+			if p.Owner == pod {
+				used += p.UsedMiB
+				n++
 			}
-			// Budget for the first keeper CUDA context and mapping overhead.
-			if n < 1 || n > 32 || used > 10240 || uid == "" {
-				continue
-			}
-			if name == "knowledge/jev" && n != 2 {
-				continue
-			}
-			keep := headroom(s)
-			if name == "knowledge/jev" {
-				keep = reserveMiB
-			}
-			if s.FreeMiB+used-keep-256 >= mb {
-				return uid
-			}
+		}
+		if n == 0 || n > 32 || used <= 0 || used > 10240 || used > smallest || used == smallest && uid >= best {
+			continue
+		}
+		if strings.HasPrefix(pod, "knowledge/jev-") && n != 2 {
+			continue
+		}
+		check := s
+		check.Parked, check.Target = "projection", uid
+		check.FreeMiB += used - 256
+		if room(&check, mb, time.Now()) == nil {
+			best, smallest = uid, used
+		}
+	}
+	return best
+}
+
+func podName(s snapshot, uid string) string {
+	for name, v := range s.UIDs {
+		if v == uid {
+			return name
 		}
 	}
 	return ""
@@ -103,7 +145,7 @@ func reconcile(ctx context.Context, s snapshot) bool {
 		s.Parked = ticket
 		s.Target = target
 		sample.Store(&s)
-		if !s.Busy && !s.BatchPod {
+		if borrowerDone(s, ticket, target) {
 			sample.Store(nil)
 			got, _, _, e := keeper(ctx, target, "restore", ticket)
 			if e != nil || got != idle {
@@ -115,7 +157,7 @@ func reconcile(ctx context.Context, s snapshot) bool {
 		return true
 	}
 	sample.Store(&s)
-	if os.Getenv("GRM_RELEASE") != "true" || len(s.Queue) == 0 || s.Busy || s.BatchPod {
+	if os.Getenv("GRM_RELEASE") != "true" || len(s.Queue) == 0 {
 		return false
 	}
 	q := s.Queue[0]
@@ -130,11 +172,14 @@ func reconcile(ctx context.Context, s snapshot) bool {
 		log.Printf("park deferred for %s: %v", q.Name, e)
 		return e != nil || got != idle
 	}
-	log.Printf("parked pod=%s for %s job=%s", uid, q.Name, q.UID)
+	log.Printf("parked %s uid=%s for %s job=%s", podName(s, uid), uid, q.Name, q.UID)
 	// Re-list after the transfer. A canceled or reprioritized Job must
 	// never transfer its temporary memory budget to a different Job.
 	next, e := collect(ctx)
-	if e != nil || len(next.Queue) == 0 || next.Queue[0].UID != q.UID || next.Busy || next.BatchPod {
+	if e != nil || len(next.Queue) == 0 || next.Queue[0].UID != q.UID || !canLend(next, uid) {
+		return true
+	}
+	if next.UIDs[podName(s, uid)] != uid {
 		return true
 	}
 	next.Parked, next.Target, next.Pinned = q.UID, uid, true

@@ -42,7 +42,12 @@ func room(s *snapshot, mb int, now time.Time) error {
 	if s == nil || now.Sub(s.At) > 45*time.Second || s.At.After(now) {
 		return fmt.Errorf("no recent GPU sample")
 	}
-	if s.Transition || len(s.Pods) != len(residents) || s.Reserved != 4 || s.Allocatable <= s.Reserved {
+	// The sixth logical slot is for a single checkpoint borrower only.
+	maxHeld := len(residents)
+	if s.Parked != "" && s.Target != "" {
+		maxHeld++
+	}
+	if s.Transition || len(s.Pods) != s.Reserved || s.Reserved > maxHeld || s.Allocatable <= s.Reserved {
 		return fmt.Errorf("no spare slot alongside the four residents")
 	}
 	for name := range residents {
@@ -72,7 +77,7 @@ func spare(mb int, uid string) error { return budget(sample.Load(), mb, uid) }
 // The sole writer is a Recreate deployment. The namespace quota is a second
 // guard against overlapping Pod allocations. Test both UID and version on patch.
 func release(ctx context.Context, s snapshot) {
-	if os.Getenv("GRM_RELEASE") != "true" || len(s.Queue) == 0 || s.Busy {
+	if os.Getenv("GRM_RELEASE") != "true" || len(s.Queue) == 0 || !canLend(s, s.Target) {
 		return
 	}
 	q := s.Queue[0]
