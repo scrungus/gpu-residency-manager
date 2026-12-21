@@ -88,3 +88,48 @@ group, checkpoints each child, measures free memory, writes a competing
 allocation, releases it and restores the group in reverse order. Every child
 checks every byte after each restore. This benchmark can target only its
 own disposable children. It is not a production recovery mechanism.
+
+## Live observer
+
+[GPU Residency on Grafana](https://grafana.lab/d/gpu-residency/gpu-residency)
+uses the homelab repository's `helm/grm-observer` chart. Argo CD reconciles
+the dashboard ConfigMap, PodMonitor and single observer Deployment.
+The Prometheus endpoint serves cached measurements. The observer uses
+kubectl and NVIDIA tools every 20 seconds. Failed samples clear the cache
+and report grm_sample_success=0. The dashboard also checks sample freshness.
+A missing next-job series is expected when no managed Job is waiting.
+
+To run the same exporter locally on the node without deploying it:
+
+```sh
+./grm --listen=127.0.0.1:9837 --interval=20s
+```
+
+`./build-image.sh` builds the observer with rootless Podman. It includes only
+the Go binary and a checksum-verified kubectl on a pinned Debian base.
+The chart supplies its service account and projected token path. It grants
+cluster-wide list on nodes, Pods and Jobs and uses host PID visibility to
+attribute CUDA processes. This is a trusted monitor with direct NVIDIA device
+visibility, outside slot accounting. The utility setting is not an isolation
+boundary. There is no checkpoint code in the observer image. The application
+does not call the CUDA compute or checkpoint APIs. The host and API addresses
+in the chart are specific to this cluster.
+
+## Disposable model test
+
+On a host with NVIDIA CDI and rootless Podman, provide the same Qwen weights
+used by JEV. The script mounts the GGUF read-only into an isolated container
+using a pinned llama.cpp image, without a vault mount or external networking.
+Run during a quiet period. The 2700 MiB preflight is specific to this test.
+It cannot guarantee memory availability after launch.
+
+```sh
+export CUDA_INC=/usr/local/cuda/include
+checkpoint/run-replica.sh /path/to/qwen.gguf > replica.csv &&
+  python3 tests/summarize.py replica.csv
+```
+
+The server uses a 1024-token context, one slot and four requested GPU layers.
+Each restore must answer a fresh arithmetic prompt. The final cycle sends an
+extra request during suspension and holds a 256 MiB competing allocation for
+one second. The harness only checkpoints its disposable child process.

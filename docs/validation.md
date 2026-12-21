@@ -64,3 +64,38 @@ Six Go tests passed with the race detector and go vet passed. The cases cover
 malformed or missing telemetry, activity and sampling gaps, cgroup formats,
 slot and VRAM boundaries, priority and age ordering, and invalid or running
 Jobs. The observer cannot grant access, enforce a memory quota or preempt a Pod.
+
+## Qwen replica and waiting request
+
+The pinned JEV llama.cpp image was launched under rootless Podman on the
+same node, with the mounted GGUF, four requested GPU layers and a smaller
+context. Production JEV was left resident. Each run alternated three default
+and three custom storage cycles with a 1 GiB reusable pinned pool and a
+256 MiB competing allocation. Timings exclude the competing allocation and
+the intentional pause.
+
+| Run | Default median | Pool median | Pool setup | Inference checks |
+|---|---:|---:|---:|---:|
+| [After restoration](benchmark-replica.csv) | 402.3 ms | 152.7 ms | 348.9 ms | 7/7 |
+| [Additional request while suspended](benchmark-parked-request.csv) | 399.8 ms | 152.2 ms | 349.2 ms | 8/8 |
+
+Custom storage mapped 704 MiB and each pooled suspension released 709.1 MiB.
+On the second run the extra request remained pending for the full second of
+suspension and returned the correct answer after 1277 ms. Other requests took
+152–182 ms. The next fresh request succeeded. The process exited cleanly.
+
+Restoring only at batch completion can delay requests for the entire batch.
+Keep production JEV protected until an acceptable maximum delay and recovery
+behaviour are established. No full-size Winnow checkpoint or production
+two-model checkpoint has been attempted. The tests do not establish safety
+for real request timeouts, driver loss or checkpoint owner failure.
+
+## Grafana and service verification
+
+Grafana reported the provisioned dashboard with 12 panels. All 20 expressions
+ran through its Prometheus data source. The first waiting Job metric was
+absent as expected. The observer identified both JEV processes and all four
+slot holders. Prometheus marked the target up. Kubernetes reported the four
+live GPU Pods Ready with zero restarts and the live models answered synthetic
+checks after the experiment. The Go suite now includes a seventh test covering
+metric aggregation and units.

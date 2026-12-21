@@ -7,7 +7,7 @@ all:
 test:
 	go vet ./...
 	go test -race ./...
-checkpoint/bench: checkpoint/bench.c
+checkpoint/bench checkpoint/replica: %: %.c checkpoint/trial.h
 	$(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror -I$(CUDA_INC) $< -lcuda -o $@
 bench: checkpoint/bench
 	timeout 120 ./checkpoint/bench $(MIB) $(WORKERS)
