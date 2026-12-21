@@ -40,7 +40,10 @@ type podSpec struct {
 type pod struct {
 	Metadata metadata
 	Spec     podSpec
-	Status   struct{ Phase string }
+	Status   struct {
+		Phase      string
+		Conditions []struct{ Type, Status string }
+	}
 }
 
 func (p podSpec) slots() (int, error) {
@@ -85,6 +88,7 @@ type process struct {
 	Owner   string
 }
 type snapshot struct {
+	Transition                                          bool
 	Busy                                                bool
 	At                                                  time.Time
 	TotalMiB, FreeMiB, ComputePct, EncodePct, DecodePct int
@@ -203,6 +207,15 @@ func collect(ctx context.Context) (snapshot, error) {
 			return s, e
 		}
 		if count > 0 {
+			ok := false
+			for _, condition := range p.Status.Conditions {
+				if condition.Type == "Ready" && condition.Status == "True" {
+					ok = true
+				}
+			}
+			if !ok || p.Metadata.DeletionTimestamp != nil {
+				s.Transition = true
+			}
 			s.Reserved += count
 			s.Pods[p.Metadata.key()] = count
 		}

@@ -18,11 +18,24 @@ func estimate(j job) int {
 	n, _ := strconv.Atoi(j.Metadata.Annotations["gpu.homelab/vram-mib"])
 	return n
 }
+
+// A newly restarted JEV can appear to have several GiB available until its
+// first request loads the second model. Keep room for both models.
+func headroom(s snapshot) int {
+	used := 0
+	for _, p := range s.Processes {
+		if strings.HasPrefix(p.Owner, "knowledge/jev-") {
+			used += p.UsedMiB
+		}
+	}
+	return reserveMiB + max(0, 9216-used)
+}
+
 func room(s *snapshot, mb int, now time.Time) error {
 	if s == nil || now.Sub(s.At) > 45*time.Second || s.At.After(now) {
 		return fmt.Errorf("no recent GPU sample")
 	}
-	if len(s.Pods) != len(residents) || s.Reserved != 4 || s.Allocatable <= s.Reserved {
+	if s.Transition || len(s.Pods) != len(residents) || s.Reserved != 4 || s.Allocatable <= s.Reserved {
 		return fmt.Errorf("no spare slot alongside the four residents")
 	}
 	for name := range residents {
@@ -36,7 +49,7 @@ func room(s *snapshot, mb int, now time.Time) error {
 			return fmt.Errorf("waiting for all protected services")
 		}
 	}
-	if mb < 1 || mb > s.FreeMiB-reserveMiB {
+	if mb < 1 || mb > s.FreeMiB-headroom(*s) {
 		return fmt.Errorf("insufficient VRAM above reserve")
 	}
 	return nil
@@ -63,7 +76,7 @@ func release(ctx context.Context, s snapshot) {
 		return
 	}
 	free, e := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if e != nil || free-reserveMiB < q.MiB {
+	if e != nil || free-headroom(s) < q.MiB {
 		return
 	}
 	patch, _ := json.Marshal([]map[string]any{

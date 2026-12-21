@@ -14,7 +14,7 @@ import (
 
 func display(s snapshot) {
 	fmt.Printf("%s  VRAM %d/%d MiB free | after reserve %d MiB | GPU slots %d/%d reserved\n",
-		s.At.Format(time.RFC3339), s.FreeMiB, s.TotalMiB, max(0, s.FreeMiB-reserveMiB), s.Reserved, s.Allocatable)
+		s.At.Format(time.RFC3339), s.FreeMiB, s.TotalMiB, max(0, s.FreeMiB-headroom(s)), s.Reserved, s.Allocatable)
 	fmt.Printf("Compute %d%%  encode %d%%  decode %d%%  sampled quiet %ds\n", s.ComputePct, s.EncodePct, s.DecodePct, s.QuietSeconds)
 	var names []string
 	for n := range s.Pods {

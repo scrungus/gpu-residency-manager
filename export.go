@@ -19,7 +19,7 @@ func metrics(s snapshot) string {
 	gauge("sample_timestamp_seconds", int(s.At.Unix()))
 	gauge("vram_total_bytes", s.TotalMiB<<20)
 	gauge("vram_free_bytes", s.FreeMiB<<20)
-	gauge("vram_reserve_bytes", reserveMiB<<20)
+	gauge("vram_reserve_bytes", headroom(s)<<20)
 	gauge("slots_total", s.Allocatable)
 	gauge("slots_reserved", s.Reserved)
 	gauge("quiet_seconds", s.QuietSeconds)

@@ -121,12 +121,23 @@ func TestResidentChain(t *testing.T) {
 func TestReservationProtection(t *testing.T) {
 	now := time.Now()
 	s := snapshot{At: now, Allocatable: 5, Reserved: 4, FreeMiB: reserveMiB + 1024, Pods: map[string]int{}}
+	s.Processes = []process{{Owner: "knowledge/jev-abc-xyz", UsedMiB: 9216}}
 	for k := range residents {
 		s.Pods[k+"-abc-xyz"] = 1
 	}
 	if room(&s, 1024, now) != nil || room(&s, 1025, now) == nil || room(&s, 512, now.Add(time.Minute)) == nil {
 		t.Fatal("capacity or freshness")
 	}
+	s.Transition = true
+	if room(&s, 1, now) == nil {
+		t.Fatal("unready workload")
+	}
+	s.Transition = false
+	s.Processes[0].UsedMiB = 2962
+	if room(&s, 1, now) == nil {
+		t.Fatal("unloaded model headroom missing")
+	}
+	s.Processes[0].UsedMiB = 9216
 	s.Allocatable = 4
 	if room(&s, 512, now) == nil {
 		t.Fatal("no slot")

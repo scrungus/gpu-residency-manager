@@ -95,7 +95,9 @@ func preview(s snapshot) string {
 		return "reject: request exceeds usable VRAM"
 	case s.Reserved >= s.Allocatable:
 		return "wait: no Kubernetes GPU slot (offloading will not release a slot)"
-	case s.FreeMiB-reserveMiB < j.MiB:
+	case s.Transition:
+		return "wait: GPU workload starting or terminating"
+	case s.FreeMiB-headroom(s) < j.MiB:
 		return "wait: insufficient VRAM; all workloads protected"
 	default:
 		return "fits current slot and VRAM snapshot; observe only"

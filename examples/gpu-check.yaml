@@ -1,0 +1,39 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  namespace: gpu-batch
+  generateName: gpu-check-
+  labels:
+    gpu.homelab/managed: "true"
+  annotations:
+    gpu.homelab/vram-mib: "256"
+    gpu.homelab/priority: normal
+spec:
+  suspend: true
+  parallelism: 1
+  completions: 1
+  activeDeadlineSeconds: 120
+  ttlSecondsAfterFinished: 300
+  backoffLimit: 0
+  template:
+    spec:
+      automountServiceAccountToken: false
+      runtimeClassName: nvidia
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 54321
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: check
+          image: registry.lab/grm-observer@sha256:9b5e46f0df698b2f9359e8ae9492ed9a5f9d832cc82c031d1be6724c66996d9c
+          command: [nvidia-smi, "--query-gpu=name,driver_version,memory.free", "--format=csv"]
+          env:
+            - {name: NVIDIA_DRIVER_CAPABILITIES, value: utility}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: "1", memory: 256Mi, nvidia.com/gpu: 1}
