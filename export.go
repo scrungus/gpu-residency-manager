@@ -1,0 +1,85 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+func metrics(s snapshot) string {
+	var b strings.Builder
+	gauge := func(name string, n int) { fmt.Fprintf(&b, "grm_%s %d\n", name, n) }
+	gauge("sample_success", 1)
+	gauge("sample_timestamp_seconds", int(s.At.Unix()))
+	gauge("vram_total_bytes", s.TotalMiB<<20)
+	gauge("vram_free_bytes", s.FreeMiB<<20)
+	gauge("vram_reserve_bytes", reserveMiB<<20)
+	gauge("slots_total", s.Allocatable)
+	gauge("slots_reserved", s.Reserved)
+	gauge("quiet_seconds", s.QuietSeconds)
+	gauge("compute_percent", s.ComputePct)
+	gauge("encoder_percent", s.EncodePct)
+	gauge("decoder_percent", s.DecodePct)
+	gauge("compute_processes", len(s.Processes))
+	gauge("suspended_jobs", len(s.Queue))
+	if len(s.Queue) > 0 {
+		gauge("head_request_bytes", s.Queue[0].MiB<<20)
+	}
+	for pod, slots := range s.Pods {
+		fmt.Fprintf(&b, "grm_pod_slots{owner=%q} %d\n", pod, slots)
+	}
+	type key struct{ owner, executable string }
+	usage := map[key]int{}
+	for _, p := range s.Processes {
+		usage[key{p.Owner, filepath.Base(p.Name)}] += p.UsedMiB
+	}
+	for k, mib := range usage {
+		fmt.Fprintf(&b, "grm_compute_memory_bytes{owner=%q,executable=%q} %d\n", k.owner, k.executable, mib<<20)
+	}
+	return b.String()
+}
+
+// A scrape reads only the latest sample. It never starts NVIDIA or Kubernetes commands.
+func serve(ctx context.Context, addr string, interval time.Duration) error {
+	var cache atomic.Value
+	const failed = "grm_sample_success 0\n"
+	cache.Store(failed)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		io.WriteString(w, cache.Load().(string))
+	})
+	server := http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+	go func() {
+		var w window
+		for ctx.Err() == nil {
+			c, cancel := context.WithTimeout(ctx, 20*time.Second)
+			s, e := collect(c)
+			cancel()
+			if e != nil {
+				cache.Store(failed)
+				w = window{}
+				fmt.Fprintln(os.Stderr, "sample failed:", e)
+			} else {
+				s.QuietSeconds = w.update(s, interval)
+				cache.Store(metrics(s))
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(interval):
+			}
+		}
+	}()
+	go func() { <-ctx.Done(); server.Close() }()
+	if e := server.ListenAndServe(); e != http.ErrServerClosed {
+		return e
+	}
+	return nil
+}

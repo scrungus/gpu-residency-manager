@@ -101,3 +101,19 @@ func TestNoSecondJobOrInvalidInput(t *testing.T) {
 		}
 	}
 }
+
+func TestMetrics(t *testing.T) {
+	s := snapshot{At: time.Unix(50, 0), TotalMiB: 5000, FreeMiB: 50, Reserved: 1, Pods: map[string]int{"lab/a": 1},
+		Processes: []process{{1, "/bin/model", 3, "lab/a"}, {2, "/bin/model", 2, "lab/a"}},
+		Queue:     []request{{MiB: 777}}}
+	out := metrics(s)
+	for _, sample := range []string{"grm_sample_success 1", "grm_sample_timestamp_seconds 50", "grm_vram_free_bytes 52428800",
+		`grm_pod_slots{owner="lab/a"} 1`, `grm_compute_memory_bytes{owner="lab/a",executable="model"} 5242880`, "grm_head_request_bytes 814743552"} {
+		if !strings.Contains(out, sample+"\n") {
+			t.Errorf("missing %q in %s", sample, out)
+		}
+	}
+	if strings.Contains(out, "/bin") || strings.Count(out, "grm_compute_memory_bytes") != 1 {
+		t.Fatal(out)
+	}
+}

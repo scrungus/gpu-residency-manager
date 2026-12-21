@@ -162,6 +162,9 @@ func collect(ctx context.Context) (snapshot, error) {
 	}
 	node := nodes.Items[0]
 	host, e := os.Hostname()
+	if nodeName := os.Getenv("GRM_NODE_NAME"); nodeName != "" {
+		host = nodeName
+	}
 	if e != nil || node.Metadata.Name != host {
 		return s, fmt.Errorf("run on the Kubernetes node itself")
 	}

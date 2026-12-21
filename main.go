@@ -34,6 +34,7 @@ func display(s snapshot) {
 }
 
 func main() {
+	listen := flag.String("listen", "", "serve cached Prometheus metrics at this address")
 	count := flag.Int("samples", 1, "number of snapshots, 0 watches until interrupted")
 	interval := flag.Duration("interval", 10*time.Second, "sampling interval (minimum 5s)")
 	mib := flag.Int("request-mib", 0, "preview a hypothetical normal-priority Job")
@@ -45,6 +46,17 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *listen != "" {
+		if *mib != 0 || *asJSON || *count != 1 {
+			flag.Usage()
+			os.Exit(2)
+		}
+		if err := serve(ctx, *listen, *interval); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	var w window
 	for i := 0; *count == 0 || i < *count; i++ {
 		if i > 0 {
