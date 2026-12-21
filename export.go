@@ -42,11 +42,20 @@ func metrics(s snapshot) string {
 	for k, mib := range usage {
 		fmt.Fprintf(&b, "grm_compute_memory_bytes{owner=%q,executable=%q} %d\n", k.owner, k.executable, mib<<20)
 	}
+	if s.Busy {
+		gauge("batch_active", 1)
+	} else {
+		gauge("batch_active", 0)
+	}
+	fmt.Fprintf(&b, "grm_admission_total{decision=\"allow\"} %d\ngrm_admission_total{decision=\"deny\"} %d\ngrm_releases_total %d\n", accepted.Load(), denied.Load(), releases.Load())
 	return b.String()
 }
 
 // A scrape reads only the latest sample. It never starts NVIDIA or Kubernetes commands.
 func serve(ctx context.Context, addr string, interval time.Duration) error {
+	if configured() {
+		go webhook(ctx)
+	}
 	var cache atomic.Value
 	const failed = "grm_sample_success 0\n"
 	cache.Store(failed)
@@ -65,10 +74,17 @@ func serve(ctx context.Context, addr string, interval time.Duration) error {
 			if e != nil {
 				cache.Store(failed)
 				w = window{}
+				sample.Store(nil)
 				fmt.Fprintln(os.Stderr, "sample failed:", e)
 			} else {
 				s.QuietSeconds = w.update(s, interval)
 				cache.Store(metrics(s))
+				sample.Store(&s)
+				if configured() {
+					rc, stop := context.WithTimeout(ctx, 14*time.Second)
+					release(rc, s)
+					stop()
+				}
 			}
 			select {
 			case <-ctx.Done():

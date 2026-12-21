@@ -1,0 +1,139 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+func raw(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	b, e := json.Marshal(v)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return b
+}
+
+func batchFixture(t *testing.T) job {
+	j := example(t, "test", "normal", 1)
+	j.Metadata.Namespace = batchNS
+	j.Metadata.UID = "job-id"
+	j.Metadata.Labels = map[string]string{"gpu.homelab/managed": "true"}
+	j.Spec.ActiveDeadlineSeconds = 60
+	j.Spec.TTLSecondsAfterFinished = 300
+	j.Spec.BackoffLimit = new(int)
+	p := &j.Spec.Template.Spec
+	p.RuntimeClassName = "nvidia"
+	p.RestartPolicy = "Never"
+	p.AutomountServiceAccountToken = new(bool)
+	p.Containers[0].Image = "registry.lab/test@sha256:" + strings.Repeat("a", 64)
+	return j
+}
+
+func TestBatchLifecycle(t *testing.T) {
+	j := batchFixture(t)
+	r := admissionRequest{Namespace: batchNS, Operation: "CREATE", Object: raw(t, j)}
+	r.Resource.Resource = "jobs"
+	check := func(ok bool) {
+		t.Helper()
+		e := validate(context.Background(), r, nil, func(mib int) error {
+			if mib != 1024 {
+				t.Fatal(mib)
+			}
+			return nil
+		})
+		if (e == nil) != ok {
+			t.Fatalf("want allow=%v, got %v", ok, e)
+		}
+	}
+	check(true)
+	r.OldObject = r.Object
+	j.Spec.Suspend = false
+	r.Object = raw(t, j)
+	check(false)
+	r.Operation = "UPDATE"
+	check(false)
+	r.UserInfo.Username = manager
+	check(true)
+	j.Metadata.Annotations["gpu.homelab/vram-mib"] = "64"
+	r.Object = raw(t, j)
+	check(false)
+}
+
+func TestBatchLimits(t *testing.T) {
+	for _, mutate := range []func(*job){
+		func(j *job) { j.Spec.ActiveDeadlineSeconds = 301 },
+		func(j *job) { j.Spec.Template.Spec.Containers[0].Image = "untrusted:latest" },
+		func(j *job) { j.Metadata.Labels = nil },
+		func(j *job) { j.Metadata.Annotations["gpu.homelab/vram-mib"] = "20000" },
+		func(j *job) { j.Spec.Template.Spec.AutomountServiceAccountToken = nil },
+		func(j *job) { j.Spec.Template.Spec.NodeName = "node" },
+	} {
+		j := batchFixture(t)
+		mutate(&j)
+		if checkBatch(j) == nil {
+			t.Fatal("unsafe job accepted")
+		}
+	}
+}
+
+func TestResidentChain(t *testing.T) {
+	p := pod{Spec: batchFixture(t).Spec.Template.Spec}
+	p.Spec.Containers[0].Name = "scorer"
+	p.Metadata.OwnerReferences = []reference{{"ReplicaSet", "jev-rs", "rs-id", true}}
+	var rs, d workloadObject
+	rs.Metadata.UID = "rs-id"
+	rs.Metadata.OwnerReferences = []reference{{"Deployment", "jev", "dep-id", true}}
+	d.Metadata = metadata{Name: "jev", UID: "dep-id", Labels: map[string]string{policyLabel: "resident"}}
+	one := 1
+	d.Spec.Replicas = &one
+	d.Spec.Template.Spec = p.Spec
+	get := func(_ context.Context, res, ns, name string, dst any) error {
+		if res == "replicasets" {
+			*dst.(*workloadObject) = rs
+		} else {
+			*dst.(*workloadObject) = d
+		}
+		return nil
+	}
+	r := admissionRequest{Namespace: "knowledge", Object: raw(t, p)}
+	r.Resource.Resource = "pods"
+	check := func(ok bool) {
+		t.Helper()
+		e := validate(context.Background(), r, get, nil)
+		if (e == nil) != ok {
+			t.Fatalf("want allow=%v, got %v", ok, e)
+		}
+	}
+	check(false)
+	r.UserInfo.Username = controller + "replicaset-controller"
+	check(true)
+	d.Metadata.UID = "replacement"
+	check(false)
+	d.Metadata.UID = "dep-id"
+	d.Metadata.Labels = nil
+	check(false)
+}
+
+func TestReservationProtection(t *testing.T) {
+	now := time.Now()
+	s := snapshot{At: now, Allocatable: 5, Reserved: 4, FreeMiB: reserveMiB + 1024, Pods: map[string]int{}}
+	for k := range residents {
+		s.Pods[k+"-abc-xyz"] = 1
+	}
+	if room(&s, 1024, now) != nil || room(&s, 1025, now) == nil || room(&s, 512, now.Add(time.Minute)) == nil {
+		t.Fatal("capacity or freshness")
+	}
+	s.Allocatable = 4
+	if room(&s, 512, now) == nil {
+		t.Fatal("no slot")
+	}
+	s.Allocatable = 5
+	delete(s.Pods, "knowledge/jev-abc-xyz")
+	if room(&s, 512, now) == nil {
+		t.Fatal("missing resident")
+	}
+}

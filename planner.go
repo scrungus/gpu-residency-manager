@@ -14,14 +14,19 @@ type request struct {
 	MiB      int
 	Priority int
 	Created  time.Time
+	UID      string
 }
 
 type job struct {
 	Metadata metadata
 	Spec     struct {
-		Suspend                  bool
-		Parallelism, Completions *int
-		Template                 struct{ Spec podSpec }
+		Suspend                                        bool
+		ActiveDeadlineSeconds, TTLSecondsAfterFinished int
+		BackoffLimit                                   *int
+		ManualSelector                                 bool
+		ManagedBy                                      string
+		Parallelism, Completions                       *int
+		Template                                       struct{ Spec podSpec }
 	}
 	Status struct {
 		Active     int
@@ -29,16 +34,19 @@ type job struct {
 	}
 }
 
+func finished(j job) bool {
+	for _, c := range j.Status.Conditions {
+		if c.Status == "True" && (c.Type == "Complete" || c.Type == "Failed") {
+			return true
+		}
+	}
+	return false
+}
+
 func queue(jobs []job) ([]request, error) {
 	var q []request
 	for _, j := range jobs {
-		done := false
-		for _, c := range j.Status.Conditions {
-			if c.Status == "True" && (c.Type == "Complete" || c.Type == "Failed") {
-				done = true
-			}
-		}
-		if done {
+		if finished(j) {
 			continue
 		}
 		m := j.Metadata
@@ -57,7 +65,7 @@ func queue(jobs []job) ([]request, error) {
 		if !ok {
 			return nil, fmt.Errorf("%s has invalid priority", m.key())
 		}
-		q = append(q, request{m.key(), n, priority, m.CreationTimestamp})
+		q = append(q, request{m.key(), n, priority, m.CreationTimestamp, m.UID})
 	}
 	sort.Slice(q, func(i, j int) bool {
 		a, b := q[i], q[j]
@@ -75,6 +83,9 @@ func queue(jobs []job) ([]request, error) {
 // A preview cannot authorize admission. In particular, quiet samples never
 // override the protected status of existing workloads.
 func preview(s snapshot) string {
+	if s.Busy {
+		return "wait: managed job active or draining"
+	}
 	if len(s.Queue) == 0 {
 		return "no managed jobs"
 	}

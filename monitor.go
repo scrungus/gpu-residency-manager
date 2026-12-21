@@ -16,6 +16,8 @@ import (
 const gpuKey = "nvidia.com/gpu"
 
 type metadata struct {
+	ResourceVersion      string
+	OwnerReferences      []reference
 	Namespace, Name, UID string
 	Labels, Annotations  map[string]string
 	CreationTimestamp    time.Time
@@ -25,11 +27,14 @@ type metadata struct {
 func (m metadata) key() string { return m.Namespace + "/" + m.Name }
 
 type container struct {
-	Resources struct{ Limits, Requests map[string]string }
+	Name, Image string
+	Resources   struct{ Limits, Requests map[string]string }
 }
 type podSpec struct {
-	NodeName                   string
-	Containers, InitContainers []container
+	RuntimeClassName, RestartPolicy, ServiceAccountName string
+	AutomountServiceAccountToken                        *bool
+	NodeName                                            string
+	Containers, InitContainers                          []container
 }
 
 type pod struct {
@@ -80,6 +85,7 @@ type process struct {
 	Owner   string
 }
 type snapshot struct {
+	Busy                                                bool
 	At                                                  time.Time
 	TotalMiB, FreeMiB, ComputePct, EncodePct, DecodePct int
 	Allocatable, Reserved                               int
@@ -202,10 +208,21 @@ func collect(ctx context.Context) (snapshot, error) {
 		}
 	}
 	var jobs struct{ Items []job }
-	if e := kube(ctx, &jobs, "jobs", "-A", "-l", "gpu.homelab/managed=true"); e != nil {
+	if e := kube(ctx, &jobs, "jobs", "-n", batchNS, "-l", "gpu.homelab/managed=true"); e != nil {
 		return s, e
 	}
-	s.Queue, e = queue(jobs.Items)
+	var pending []job
+	for _, j := range jobs.Items {
+		if finished(j) {
+			continue
+		}
+		if !j.Spec.Suspend || j.Status.Active != 0 || j.Metadata.DeletionTimestamp != nil {
+			s.Busy = true
+			continue
+		}
+		pending = append(pending, j)
+	}
+	s.Queue, e = queue(pending)
 	if e != nil {
 		return s, e
 	}
