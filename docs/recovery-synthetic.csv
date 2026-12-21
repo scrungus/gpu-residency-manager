@@ -1,0 +1,11 @@
+scenario,saved_mib,recovery_ms
+normal,560.0,142.2
+scheduler_killed,560.0,152.9
+job_failed,560.0,142.9
+job_timeout,560.0,147.1
+helper_after_first_lock,0.0,253.8
+helper_after_first_save,248.0,329.9
+helper_after_group_save,560.0,398.6
+helper_after_first_restore,560.0,321.9
+helper_after_group_restore,560.0,249.6
+reuse,560.0,142.7

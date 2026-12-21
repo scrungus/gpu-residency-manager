@@ -68,7 +68,7 @@ struct child {
 
 // All targets are synthetic. Any error exits the parent and kills its workers.
 // This failure policy would be unsafe for a production checkpoint owner.
-static void trial(struct child *children, int count, size_t mib, int custom,
+static inline void trial(struct child *children, int count, size_t mib, int custom,
                   void (*while_parked)(void)) {
     CUcheckpointLockArgs lock={.timeoutMs=3000};
     size_t initial=available(), mapped=0;

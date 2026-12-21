@@ -133,3 +133,25 @@ The server uses a 1024-token context, one slot and four requested GPU layers.
 Each restore must answer a fresh arithmetic prompt. The final cycle sends an
 extra request during suspension and holds a 256 MiB competing allocation for
 one second. The harness only checkpoints its disposable child process.
+
+## Recovery experiments
+
+[Measured results and limits](docs/recovery.md) ·
+[Two-worker data](docs/recovery-synthetic.csv) · [Qwen data](docs/recovery-qwen.csv)
+
+These are fault-injection fixtures. They create and kill only their own test
+processes. Use the same prerequisites and quiet GPU conditions as the other
+benchmarks. Never run the replica executable outside its isolated container.
+
+```sh
+make recovery
+checkpoint/run-replica.sh /path/to/qwen.gguf --recover
+checkpoint/run-replica.sh /path/to/qwen.gguf --target-exit
+```
+
+The first command exercises independent scheduler, competing job, CUDA helper
+and supervisor processes. The second kills the CUDA helper after checkpointing
+a real llama-server child. The third also terminates the model server and
+checks that the supervisor skips restoration. Only accept results from a
+successful exit. None of these tests change the deployed observer or enable
+Kubernetes admission.

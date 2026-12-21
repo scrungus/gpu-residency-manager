@@ -99,3 +99,10 @@ slot holders. Prometheus marked the target up. Kubernetes reported the four
 live GPU Pods Ready with zero restarts and the live models answered synthetic
 checks after the experiment. The Go suite now includes a seventh test covering
 metric aggregation and units.
+
+## Fault injection
+
+[Recovery tests and measured limits](recovery.md) include ten synthetic
+fault/control cases and a reduced Qwen server adopted after its CUDA helper
+was killed. The original two-worker byte test and eight-probe replica
+test also passed after the fixture refactor.
