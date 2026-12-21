@@ -1,0 +1,92 @@
+package main
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"time"
+)
+
+const reserveMiB = 1536
+
+type request struct {
+	Name     string
+	MiB      int
+	Priority int
+	Created  time.Time
+}
+
+type job struct {
+	Metadata metadata
+	Spec     struct {
+		Suspend                  bool
+		Parallelism, Completions *int
+		Template                 struct{ Spec podSpec }
+	}
+	Status struct {
+		Active     int
+		Conditions []struct{ Type, Status string }
+	}
+}
+
+func queue(jobs []job) ([]request, error) {
+	var q []request
+	for _, j := range jobs {
+		done := false
+		for _, c := range j.Status.Conditions {
+			if c.Status == "True" && (c.Type == "Complete" || c.Type == "Failed") {
+				done = true
+			}
+		}
+		if done {
+			continue
+		}
+		m := j.Metadata
+		if !j.Spec.Suspend || j.Status.Active != 0 || m.DeletionTimestamp != nil {
+			return nil, fmt.Errorf("%s is running or draining; no second job", m.key())
+		}
+		slots, e := j.Spec.Template.Spec.slots()
+		if e != nil || slots != 1 || (j.Spec.Parallelism != nil && *j.Spec.Parallelism != 1) || (j.Spec.Completions != nil && *j.Spec.Completions != 1) {
+			return nil, fmt.Errorf("%s needs one GPU slot and one worker", m.key())
+		}
+		n, e := strconv.Atoi(m.Annotations["gpu.homelab/vram-mib"])
+		if e != nil || n <= 0 {
+			return nil, fmt.Errorf("%s has invalid VRAM estimate", m.key())
+		}
+		priority, ok := map[string]int{"low": 0, "": 1, "normal": 1, "high": 2}[m.Annotations["gpu.homelab/priority"]]
+		if !ok {
+			return nil, fmt.Errorf("%s has invalid priority", m.key())
+		}
+		q = append(q, request{m.key(), n, priority, m.CreationTimestamp})
+	}
+	sort.Slice(q, func(i, j int) bool {
+		a, b := q[i], q[j]
+		if a.Priority != b.Priority {
+			return a.Priority > b.Priority
+		}
+		if !a.Created.Equal(b.Created) {
+			return a.Created.Before(b.Created)
+		}
+		return a.Name < b.Name
+	})
+	return q, nil
+}
+
+// A preview cannot authorize admission. In particular, quiet samples never
+// override the protected status of existing workloads.
+func preview(s snapshot) string {
+	if len(s.Queue) == 0 {
+		return "no managed jobs"
+	}
+	j := s.Queue[0]
+	switch {
+	case j.MiB <= 0 || j.MiB > s.TotalMiB-reserveMiB:
+		return "reject: request exceeds usable VRAM"
+	case s.Reserved >= s.Allocatable:
+		return "wait: no Kubernetes GPU slot (offloading will not release a slot)"
+	case s.FreeMiB-reserveMiB < j.MiB:
+		return "wait: insufficient VRAM; all workloads protected"
+	default:
+		return "fits current slot and VRAM snapshot; observe only"
+	}
+}
