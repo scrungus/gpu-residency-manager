@@ -51,7 +51,20 @@ func metrics(s snapshot) string {
 	gauge("encoder_percent", s.EncodePct)
 	gauge("decoder_percent", s.DecodePct)
 	gauge("compute_processes", len(s.Processes))
-	gauge("suspended_jobs", len(s.Queue))
+	gatedCount := 0
+	for _, q := range s.Queue {
+		if !strings.HasPrefix(q.Name, batchNS+"/") {
+			gatedCount++
+		}
+	}
+	gauge("suspended_jobs", len(s.Queue)-gatedCount)
+	gauge("gated_pods", gatedCount)
+	if s.Parked != "" && s.PodBorrowers[s.Parked] {
+		gauge("pod_lease", 1)
+	} else {
+		gauge("pod_lease", 0)
+	}
+
 	oldest := 0
 	for _, j := range s.Queue {
 		if !j.Created.IsZero() {

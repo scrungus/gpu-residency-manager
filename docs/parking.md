@@ -75,3 +75,32 @@ ownership. Lost Pod storage or an incomplete journal requires manual recovery.
 Never clear a live checkpoint. Follow
 the homelab chart README for incident response. No forced worker death
 or driver failure was tested against production.
+
+## Direct GPU Pods
+
+A trusted direct client can request a single GPU. The admission policy adds
+`gpu.homelab/capacity` before scheduling. The validating webhook checks
+the submitting identity, explicit slot and gate. The observer queues eligible
+Pods alongside suspended Jobs by priority and age, excluding Pods with any
+additional gate. Do not bind Pods directly. Only GRM may remove its gate.
+
+Set GRM_GATE_NAMESPACES to a comma-separated list of enrolled namespaces and
+GRM_POD_CLIENTS to comma-separated namespace:serviceaccount pairs. Provision
+the matching mutation policy, update protection and namespace-scoped get/patch
+permissions before enabling a client. Preserve the normal resident and
+gpu-batch paths. The legacy ARC namespaces can use verified Job ownership
+without adding a direct client. Requests default to 1024 MiB (legacy ARC
+512 MiB). The gpu.homelab/vram-mib annotation can raise the estimate.
+This is admission accounting, not a hard memory limit.
+
+The Pod UID is the checkpoint ticket. Revalidate the UID, resource version,
+estimate, pending state and gate before release. A still-gated or deleted
+borrower cannot hold the lease after a failed release. After release, retain
+the lease through scheduling, running and termination until the original UID
+is terminal or absent. The keeper accepts renewal only for the current target
+and ticket. If contact is lost the six-minute recovery watchdog still applies
+when memory permits. A restarting keeper grants at least one minute for the
+observer to reconnect. Unbounded requests cannot borrow from deadline-bound
+Jobs. A notebook may pause a service for its lifetime. Stop unused notebooks
+and monitor grm_gated_pods, grm_pod_lease and grm_restore_pending. Drain all
+borrowers before changing the keeper or disabling a namespace.

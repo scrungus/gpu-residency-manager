@@ -271,7 +271,10 @@ static void resume_checkpoint(void) {
     die("could not re-register checkpoint");
   memcpy(w, j.entries, sizeof w);
   count = j.count;
+  // Allow the observer to reconnect before an old lease expires.
   since = j.since;
+  if (now() - since > 300)
+    since = now() - 300;
   need = j.need;
   memcpy(ticket, j.ticket, 37);
   memcpy(target, j.target, 37);
@@ -394,6 +397,11 @@ static void handle(int fd) {
   if (!strcmp(op, "park") && !stopping && !strcmp(ticket, "idle") && uuid(id) &&
       now() - last > 60)
     park(uid, id);
+  // A Pod can outlive the Job deadline. Only its current controller lease
+  // extends the watchdog. Preserve the original checkpoint journal.
+  if (!strcmp(op, "renew") && !stopping && strcmp(ticket, "idle") &&
+      !strcmp(ticket, id) && !strcmp(target, uid))
+    since = now();
   if (!strcmp(op, "restore") && strcmp(ticket, "idle") && !strcmp(ticket, id) &&
       !strcmp(target, uid) && avail() >= need)
     recover(count);

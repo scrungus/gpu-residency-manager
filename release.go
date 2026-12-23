@@ -81,12 +81,7 @@ func release(ctx context.Context, s snapshot) {
 		return
 	}
 	q := s.Queue[0]
-	if spare(q.MiB, q.UID) != nil || !strings.HasPrefix(q.Name, batchNS+"/") {
-		return
-	}
-	name := strings.TrimPrefix(q.Name, batchNS+"/")
-	var j job
-	if e := liveLookup(ctx, "jobs", batchNS, name, &j); e != nil || j.Metadata.UID != q.UID || !j.Spec.Suspend || j.Metadata.DeletionTimestamp != nil || checkBatch(j) != nil || estimate(j) != q.MiB {
+	if spare(q.MiB, q.UID) != nil {
 		return
 	}
 	raw, e := command(ctx, "nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits")
@@ -95,6 +90,19 @@ func release(ctx context.Context, s snapshot) {
 	}
 	free, e := strconv.Atoi(strings.TrimSpace(string(raw)))
 	if e != nil || free-headroom(s) < q.MiB {
+		return
+	}
+	if !strings.HasPrefix(q.Name, batchNS+"/") {
+		if err := releasePod(ctx, q); err != nil {
+			log.Printf("gate release failed %s: %v", q.Name, err)
+			return
+		}
+		releases.Add(1)
+		return
+	}
+	name := strings.TrimPrefix(q.Name, batchNS+"/")
+	var j job
+	if e := liveLookup(ctx, "jobs", batchNS, name, &j); e != nil || j.Metadata.UID != q.UID || !j.Spec.Suspend || j.Metadata.DeletionTimestamp != nil || checkBatch(j) != nil || estimate(j) != q.MiB {
 		return
 	}
 	patch, _ := json.Marshal([]map[string]any{

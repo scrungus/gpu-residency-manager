@@ -74,6 +74,10 @@ func queue(jobs []job) ([]request, error) {
 		}
 		q = append(q, request{j.Spec.ActiveDeadlineSeconds, m.key(), n, priority, m.CreationTimestamp, m.UID})
 	}
+	sortQueue(q)
+	return q, nil
+}
+func sortQueue(q []request) {
 	sort.Slice(q, func(i, j int) bool {
 		a, b := q[i], q[j]
 		if a.Priority != b.Priority {
@@ -82,9 +86,11 @@ func queue(jobs []job) ([]request, error) {
 		if !a.Created.Equal(b.Created) {
 			return a.Created.Before(b.Created)
 		}
-		return a.Name < b.Name
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.UID < b.UID
 	})
-	return q, nil
 }
 
 // A preview cannot authorize admission. In particular, quiet samples never
