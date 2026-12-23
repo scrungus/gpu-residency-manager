@@ -31,6 +31,7 @@ type container struct {
 	Resources   struct{ Limits, Requests map[string]string }
 }
 type podSpec struct {
+	SchedulingGates                                     []gate
 	RuntimeClassName, RestartPolicy, ServiceAccountName string
 	AutomountServiceAccountToken                        *bool
 	NodeName                                            string
@@ -88,6 +89,7 @@ type process struct {
 	Owner   string
 }
 type snapshot struct {
+	PodBorrowers                                        map[string]bool
 	ActiveJobs                                          map[string]job
 	BatchOwners                                         map[string]string
 	PodStarted                                          map[string]time.Time
@@ -207,7 +209,9 @@ func collect(ctx context.Context) (snapshot, error) {
 	s.ActiveJobs = map[string]job{}
 	s.BatchOwners = map[string]string{}
 	s.PodStarted = map[string]time.Time{}
+	s.PodBorrowers = map[string]bool{}
 	for _, p := range pods.Items {
+		trackPod(&s, p)
 		if p.Metadata.Namespace == batchNS {
 			s.BatchPod = true
 			s.BatchOwners[p.Metadata.UID] = ownerRef(p.Metadata).UID
@@ -252,7 +256,9 @@ func collect(ctx context.Context) (snapshot, error) {
 		}
 		pending = append(pending, j)
 	}
-	s.Queue, e = queue(pending)
+	batch, e := queue(pending)
+	s.Queue = append(s.Queue, batch...)
+	sortQueue(s.Queue)
 	if e != nil {
 		return s, e
 	}

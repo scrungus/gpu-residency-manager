@@ -165,6 +165,9 @@ func validate(ctx context.Context, r admissionRequest, get lookup, capacity func
 		return verifyDeploymentOwner(ctx, get, ns, d.Metadata, d.Spec.Template.Spec)
 	case "jobs":
 		if arc(ns) && user == "system:serviceaccount:"+ns+":arc-dispatch" {
+			if gated(ns) {
+				return nil
+			} // Capacity is reserved at Pod release.
 			return capacity(512, "")
 		}
 		var j, old job
@@ -202,7 +205,11 @@ func validate(ctx context.Context, r admissionRequest, get lookup, capacity func
 		if e != nil || n != 1 {
 			return fmt.Errorf("require one explicit GPU slot")
 		}
-		if ns == "jupyterhub" && user == "system:serviceaccount:jupyterhub:hub" {
+		if gated(ns) && direct(ns, user) {
+			_, err := podRequest(ns, p)
+			return err
+		}
+		if !gated(ns) && ns == "jupyterhub" && user == "system:serviceaccount:jupyterhub:hub" {
 			return capacity(1024, "")
 		}
 		ref := ownerRef(p.Metadata)
@@ -228,6 +235,10 @@ func validate(ctx context.Context, r admissionRequest, get lookup, capacity func
 				return fmt.Errorf("inactive GPU Job owner")
 			}
 			if arc(ns) {
+				if gated(ns) {
+					_, err := podRequest(ns, p)
+					return err
+				}
 				return capacity(512, "")
 			}
 			if e := checkBatch(j); e != nil {

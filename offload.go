@@ -64,6 +64,9 @@ func canLend(s snapshot, target string) bool {
 // A parked Job remains active throughout. Wait specifically for the
 // borrower and its Pods, including Pods draining after cancellation.
 func borrowerDone(s snapshot, ticket, target string) bool {
+	if s.PodBorrowers[ticket] {
+		return false
+	}
 	if _, exists := s.ActiveJobs[ticket]; exists {
 		return false
 	}
@@ -149,6 +152,15 @@ func reconcile(ctx context.Context, s snapshot) bool {
 		s.Parked = ticket
 		s.Target = target
 		sample.Store(&s)
+		if s.PodBorrowers[ticket] {
+			// Renew only the exact observed lease, never a queued or deleted Pod.
+			got, _, owner, e := keeper(ctx, target, "renew", ticket)
+			if e != nil || got != ticket || owner != target {
+				sample.Store(nil)
+				keeperUp.Store(false)
+			}
+			return true
+		}
 		if borrowerDone(s, ticket, target) {
 			restorePending.Store(true)
 			sample.Store(nil)
@@ -183,7 +195,7 @@ func reconcile(ctx context.Context, s snapshot) bool {
 	// Re-list after the transfer. A canceled or reprioritized Job must
 	// never transfer its temporary memory budget to a different Job.
 	next, e := collect(ctx)
-	if e != nil || len(next.Queue) == 0 || next.Queue[0].UID != q.UID || !canLend(next, uid) {
+	if e != nil || next.ComputePct+next.EncodePct+next.DecodePct != 0 || len(next.Queue) == 0 || next.Queue[0].UID != q.UID || !canLend(next, uid) {
 		return true
 	}
 	if next.UIDs[podName(s, uid)] != uid {
