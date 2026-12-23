@@ -292,3 +292,21 @@ The separate gpu-no-start-wwv88 Job requested a deliberately absent
 node label. The controller released it, the Pod remained Pending without
 a node, and Kubernetes terminated the Job with DeadlineExceeded. The test
 removed its own Job. The queue was empty and no checkpoint was outstanding.
+
+### Full synthetic MIST retry with the normal runner timeout
+
+The longer run on 21 December 2026 completed in 202.012 seconds. It used
+the installed runner's unchanged 1800-second timeout, a 300-second GRM
+reservation and the same synthetic gradient and prompt as the first attempt.
+The first 80 seconds had been insufficient for reference generation alone.
+All 50 reference images were present at 150 seconds. The fifth-step PNG
+passed finalization, retained 768 × 512 dimensions and had a maximum
+absolute channel difference of 5 against the allowed 16.
+
+GRM parked JEV at 21:48:56 UTC and restored it at 21:52:24 UTC. Parking
+freed 8930 MiB in 498.1 ms. Restoration took 479.2 ms. Both original model
+PIDs survived and both inference probes passed. Image readiness returned
+HTTP 200. The temporary image directory and reservation were removed.
+This exercise used an explicit reservation and the installed runner inside
+the image service. It did not test automatic reservation from an API request
+or re-exercise the earlier timeout cleanup error.
