@@ -77,13 +77,14 @@ func residentPod(name string) bool {
 	return false
 }
 
-// Resolve all admitted GPU allocations each pass. Never target an
-// unallocated process (including the keeper) or a host PID directly.
-func candidate(s snapshot, mb int, allowed string) string {
+// Select the smallest sufficient checkpoint but report the ceiling across
+// all eligible lenders. A ceiling is a projection, never a reservation.
+func parkingOptions(s snapshot, mb int, allowed string) (string, int) {
 	if s.Parked != "" || s.QuietSeconds < 60 || s.Transition || (mb <= s.FreeMiB-reserveMiB && s.Reserved <= len(residents)) || allowed == "" {
-		return ""
+		return "", 0
 	}
 	best := ""
+	ceiling := 0
 	smallest := 10241
 	for pod, uid := range s.UIDs {
 		if uid == "" || s.Pods[pod] != 1 || !canLend(s, uid) || s.At.Sub(s.PodStarted[uid]) < 60*time.Second {
@@ -109,17 +110,25 @@ func candidate(s snapshot, mb int, allowed string) string {
 				n++
 			}
 		}
-		if n == 0 || n > 32 || used <= 0 || used > 10240 || used > smallest || used == smallest && uid >= best {
+		if n == 0 || n > 32 || used <= 0 || used > 10240 {
 			continue
 		}
 		check := s
 		check.Parked, check.Target = "projection", uid
 		check.FreeMiB += used - 256
-		if room(&check, mb, time.Now()) == nil {
+		if room(&check, 1, time.Now()) != nil {
+			continue
+		}
+		capacity := check.FreeMiB - reserveMiB
+		if check.TotalMiB > 0 {
+			capacity = min(capacity, check.TotalMiB-reserveMiB)
+		}
+		ceiling = max(ceiling, capacity)
+		if capacity >= mb && (used < smallest || used == smallest && uid < best) {
 			best, smallest = uid, used
 		}
 	}
-	return best
+	return best, ceiling
 }
 
 func podName(s snapshot, uid string) string {

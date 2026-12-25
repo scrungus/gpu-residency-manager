@@ -15,8 +15,8 @@ estimate of 7000 MiB. The Job writes a known byte across the allocation and
 checks every 64 MiB chunk. Queue ordinary jobs the same way, adjusting the
 image digest, peak estimate, command and limits.
 
-Small jobs use spare memory first. Only managed gpu-batch Jobs can trigger
-parking. After at least 60 seconds of sampled inactivity, the controller
+Small jobs use spare memory first. Managed gpu-batch Jobs and enrolled
+interactive Pods can trigger parking. After at least 60 seconds of sampled inactivity, the controller
 can choose one eligible GPU Pod if it would make the Job fit. It requires
 four Ready resident allocations and a spare time slice. Sampling normally
 runs every 20 seconds and can miss activity between observations. Application
@@ -35,7 +35,9 @@ A sixth logical slot allows an idle fifth user to retain its allocation.
 When a managed Job is running, only that Job can lend to a higher-priority
 queued Job, subject to the lender having the borrower's entire deadline
 plus 30 seconds remaining. Kubernetes keeps charging the lender's clock.
-Check the projected spare memory before a live test. If the borrower would fit alongside the lender without parking, the fixture may miss the intended path. Require a matching park and restore record. Create examples/lender.yaml first. Once it is Running,
+Check the projected spare memory before a live test. A fifth allocation can
+require parking even when both jobs fit in memory. Require a matching park
+and restore record. Create examples/lender.yaml first. Once it is Running,
 create examples/borrower.yaml. Check both Job logs and the worker log.
 
 The worker verifies a Pod UID against NVML and Linux cgroups, opens pidfds,
@@ -84,8 +86,7 @@ the submitting identity, explicit slot and gate. The observer queues eligible
 Pods alongside suspended Jobs by priority and age, excluding Pods with any
 additional gate. Do not bind Pods directly. Only GRM may remove its gate.
 
-Set GRM_GATE_NAMESPACES to a comma-separated list of enrolled namespaces and
-GRM_POD_CLIENTS to comma-separated namespace:serviceaccount pairs. Provision
+Set GRM_POD_CLIENTS to comma-separated namespace:serviceaccount pairs. Provision
 the matching mutation policy, update protection and namespace-scoped get/patch
 permissions before enabling a client. Preserve the normal resident and
 gpu-batch paths. ARC submits managed Jobs. Direct requests default to 1024 MiB. The gpu.homelab/vram-mib annotation can raise the estimate.
@@ -99,6 +100,7 @@ is terminal or absent. The keeper accepts renewal only for the current target
 and ticket. If contact is lost the six-minute recovery watchdog still applies
 when memory permits. A restarting keeper grants at least one minute for the
 observer to reconnect. Unbounded requests cannot borrow from deadline-bound
-Jobs. A notebook may pause a service for its lifetime. Stop unused notebooks
+Jobs. A notebook may pause a service for its lifetime. An interactive loan lasting
+30 minutes triggers an operator warning. Stop unused notebooks
 and monitor grm_gated_pods, grm_pod_lease and grm_restore_pending. Drain all
 borrowers before changing the keeper or disabling a namespace.

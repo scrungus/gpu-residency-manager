@@ -132,3 +132,5 @@ func TestQueueHealth(t *testing.T) {
 		t.Fatal("stale queue age")
 	}
 }
+
+func preview(s snapshot) string { return plan(s, time.Now(), "", true).Reason }

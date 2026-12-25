@@ -78,6 +78,22 @@ Additional allocations after admission can still exhaust shared VRAM.
 Compute, encode and decode utilisation are sampled across the whole card.
 Brief activity may go unseen. The CLI cannot initiate a checkpoint.
 
+## Controller configuration and status
+
+The chart sets GRM_DEVICE_MIB to the total memory reported by the driver
+and GRM_RESERVE_MIB to the headroom required at release. The personal CLI
+profile and both admission paths use the same ceiling. GRM_POD_CLIENTS
+binds interactive namespaces to authorized submitter service accounts.
+Update the profile when replacing the GPU.
+
+The status service on port 9837 exposes GET /status for queue decisions
+and observed worker usage by UID. GET /preview?mib=N checks a hypothetical
+request against the same controller policy. Results expire after 45 seconds.
+The webhook readiness endpoint reports admission availability. Check
+grm_scheduler_ready, grm_keeper_up and the sample timestamp separately
+before releasing work. Compare grm_job_request_bytes and grm_job_observed_bytes
+for active jobs. A zero sample can miss brief peaks.
+
 ## Queue preview
 
 Use `--request-mib` to test a single hypothetical job without creating it.
@@ -99,8 +115,9 @@ spec:
 
 The template must request one GPU. GPU init containers are unsupported.
 High priority comes first, then normal, then low. Ties use creation time
-and name. The head gets first refusal. Only short, bounded work can backfill. A running or draining managed
-Job blocks another preview. Terminal Jobs are ignored. Estimates are caller
+and name. The head gets first refusal. Only short, bounded work can backfill.
+A running or draining Job normally blocks another release. An eligible
+lower-priority lender can temporarily make room for a bounded borrower. Terminal Jobs are ignored. Estimates are caller
 supplied. The CLI reads the controller decision via the Kubernetes API and never releases Jobs. The local process and Job list is a separate hardware sample. Use grm-batch for personal submissions and status.
 
 ## Reproduce the tests

@@ -41,20 +41,10 @@ func describeSample(s *snapshot, now time.Time) report {
 		}
 		r.Jobs[k] = progress{Phase: w.Phase, Reason: w.Reason}
 	}
-	for id, k := range s.BatchOwners {
-		name := podName(*s, id)
-		if name == "" || k == "" {
-			continue
-		}
+	for k, used := range s.jobMemory() {
 		item := r.Jobs[k]
-		used := 0
-		for _, p := range s.Processes {
-			if p.Owner == name {
-				used += p.UsedMiB
-			}
-		}
 		item.Observed = &used
-		if s.Target == id {
+		if s.Target != "" && s.BatchOwners[s.Target] == k {
 			item.Phase = "parked"
 			item.Reason = "paused for higher priority work"
 		}
@@ -105,27 +95,26 @@ func diagnosticRoutes(mux *http.ServeMux) {
 		type summary struct {
 			Reason       string
 			Queued       int
+			Available    int
 			QuietSeconds int
 		}
-		_ = json.NewEncoder(w).Encode(summary{s.Plan.Reason, len(s.Queue), s.QuietSeconds})
+		_ = json.NewEncoder(w).Encode(summary{s.Plan.Reason, len(s.Queue), max(0, s.FreeMiB-reserveMiB), s.QuietSeconds})
 	})
 }
 
 func controllerPreview(ctx context.Context, mb int) (string, error) {
-	var pods struct{ Items []struct{ Metadata metadata } }
-	if err := kube(ctx, &pods, "pods", "-n", "monitoring", "-l", "app=grm-observer"); err != nil || len(pods.Items) != 1 {
-		return "", fmt.Errorf("observer unavailable")
-	}
-	path := fmt.Sprintf("/api/v1/namespaces/monitoring/pods/%s:9837/proxy/preview?mib=%d", pods.Items[0].Metadata.Name, mb)
+	path := fmt.Sprintf("/api/v1/namespaces/monitoring/services/grm-status:9837/proxy/preview?mib=%d", mb)
 	data, err := command(ctx, "kubectl", "get", "--raw", path, "--request-timeout=4s")
 	var d struct {
 		Reason       string
 		Queued       int
+		Available    int
 		QuietSeconds int
 	}
 	if err != nil || json.Unmarshal(data, &d) != nil || d.Reason == "" {
 		return "", fmt.Errorf("no current controller decision or queue already populated")
 	}
+	d.Reason = fmt.Sprintf("%d MiB above reserve, %s", d.Available, d.Reason)
 	if mb == 0 {
 		return fmt.Sprintf("%s (%d queued, %ds sampled idle)", d.Reason, d.Queued, d.QuietSeconds), nil
 	}

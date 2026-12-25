@@ -35,7 +35,10 @@ kubectl get validatingadmissionpolicy grm-device-boundary -o json | jq -e '
   (.status.observedGeneration==.metadata.generation) and
   ((.status.typeChecking.expressionWarnings // [])|length==0) and
   (.spec.matchConstraints.resourceRules|all(.[]; if (.operations|index("UPDATE")) then .resources==["pods/ephemeralcontainers"] else true end))' >/dev/null
-for app in knowledge/jev plex/plex-plex jellyfin/jellyfin mamas-image-protection/image-protection; do
+residents=$(kubectl -n monitoring get deployment grm-observer -o json | jq -er '
+    .spec.template.spec.containers[] |select(.name=="observer") |.env[] |
+    select(.name=="GRM_RESIDENTS") |.value |fromjson |keys[]')
+for app in $residents; do
   kubectl -n "${app%/*}" annotate deployment "${app#*/}" gpu.homelab/validation=synthetic --overwrite --dry-run=server
 done
 if output=$(sed 's/suspend: true/suspend: false/' examples/gpu-check.yaml | kubectl create --dry-run=server -f - 2>&1); then

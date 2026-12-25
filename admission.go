@@ -153,8 +153,8 @@ func checkBatch(j job) error {
 	if e != nil {
 		return e
 	}
-	if len(q) != 1 || q[0].MiB > 12282-reserveMiB {
-		return fmt.Errorf("request exceeds usable RTX 4070 memory")
+	if len(q) != 1 || q[0].MiB > requestLimitMiB {
+		return fmt.Errorf("GPU request exceeds %d MiB after reserve", requestLimitMiB)
 	}
 	return nil
 }
@@ -239,7 +239,7 @@ func validate(ctx context.Context, r admissionRequest, get lookup, capacity func
 		if e != nil || n != 1 {
 			return fmt.Errorf("require one explicit GPU slot")
 		}
-		if gated(ns) && direct(ns, user) {
+		if direct(ns, user) {
 			_, err := podRequest(ns, p)
 			return err
 		}

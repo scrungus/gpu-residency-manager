@@ -145,3 +145,67 @@ func TestReports(t *testing.T) {
 		t.Fatal("stale report")
 	}
 }
+
+func TestStartupRechecksWorkerAndAdmission(t *testing.T) {
+	prior := sample.Load()
+	defer sample.Store(prior)
+	for _, phase := range []string{"none", "Pending", "Running"} {
+		t.Run(phase, func(t *testing.T) {
+			s := scenario()
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			j := batchFixture(t)
+			j.Metadata.ResourceVersion = "42"
+			j.Spec.Suspend = false
+			j.Spec.ActiveDeadlineSeconds = 0
+			j.Status.StartTime = s.At.Add(-startupLimit - time.Second)
+			uid := j.Metadata.UID
+			pods := []pod{}
+			if phase != "none" {
+				p := pod{Spec: j.Spec.Template.Spec}
+				p.Metadata.UID = "worker-id"
+				p.Metadata.OwnerReferences = []reference{{Kind: "Job", UID: uid, Controller: true}}
+				p.Status.Phase = phase
+				pods = append(pods, p)
+				j.Status.Active = 1
+				s.Workers[uid] = workerState{Phase: "starting"}
+			}
+			s.ActiveJobs = map[string]job{uid: j}
+			sample.Store(&s)
+			list := string(raw(t, map[string]any{"items": pods}))
+			script := "#!/bin/sh\ncase \"$1\" in\n get) echo '" + list + "' ;;\n patch) echo \"$@\" > " + dir + "/issued ;;\n *) exit 1 ;;\nesac\n"
+			if err := os.WriteFile(dir+"/kubectl", []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			expireUnstarted(context.Background(), s)
+			patch, err := os.ReadFile(dir + "/issued")
+			if phase == "Running" {
+				if !os.IsNotExist(err) {
+					t.Fatal("touched a worker that started after the sample")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range []string{"job-id", "resourceVersion", "42", "startup-failure", "activeDeadlineSeconds", "300"} {
+				if !strings.Contains(string(patch), field) {
+					t.Fatal(string(patch))
+				}
+			}
+			r := admissionRequest{Namespace: batchNS, Operation: "UPDATE", OldObject: raw(t, j)}
+			r.Resource.Resource = "jobs"
+			r.UserInfo.Username = manager
+			j.Spec.ActiveDeadlineSeconds = 300
+			j.Metadata.Annotations[startFailure] = "worker did not start within 5m"
+			r.Object = raw(t, j)
+			if err := validate(context.Background(), r, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			r.UserInfo.Username = "other"
+			if validate(context.Background(), r, nil, nil) == nil {
+				t.Fatal("non-manager changed deadline")
+			}
+		})
+	}
+}

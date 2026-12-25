@@ -200,6 +200,7 @@ func TestDirectAdmissionRoutesAndOwnership(t *testing.T) {
 }
 
 func init() {
+	reserveMiB, requestLimitMiB = 1536, 10746
 	residents = map[string]string{
 		"knowledge/jev": "scorer", "plex/plex-plex": "plex",
 		"jellyfin/jellyfin": "jellyfin", "mamas-image-protection/image-protection": "api",

@@ -13,8 +13,8 @@ import (
 )
 
 func display(s snapshot) {
-	fmt.Printf("%s  VRAM %d/%d MiB free | after reserve %d MiB | GPU slots %d/%d reserved\n",
-		s.At.Format(time.RFC3339), s.FreeMiB, s.TotalMiB, max(0, s.FreeMiB-reserveMiB), s.Reserved, s.Allocatable)
+	fmt.Printf("%s  VRAM %d/%d MiB free | GPU slots %d/%d reserved\n",
+		s.At.Format(time.RFC3339), s.FreeMiB, s.TotalMiB, s.Reserved, s.Allocatable)
 	fmt.Printf("Compute %d%%  encode %d%%  decode %d%%  sampled quiet %ds\n", s.ComputePct, s.EncodePct, s.DecodePct, s.QuietSeconds)
 	var names []string
 	for n := range s.Pods {
@@ -47,6 +47,11 @@ func main() {
 			os.Exit(2)
 		}
 		residents = policy
+		reserveMiB, requestLimitMiB, err = deviceProfile(os.Getenv("GRM_DEVICE_MIB"), os.Getenv("GRM_RESERVE_MIB"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 	}
 	if err := configureRuntime(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

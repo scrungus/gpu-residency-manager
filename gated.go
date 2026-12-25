@@ -15,27 +15,20 @@ type gate struct{ Name string }
 
 // Explicit namespace to submitting service account bindings from the chart.
 // This is not the workload's serviceAccountName, which a caller can set.
-func direct(ns, user string) bool {
-	if ns == batchNS || ns == "" || user == "" {
-		return false
-	}
-	for _, pair := range strings.Split(os.Getenv("GRM_POD_CLIENTS"), ",") {
-		name, sa, ok := strings.Cut(pair, ":")
-		if ok && name == ns && sa != "" && user == "system:serviceaccount:"+ns+":"+sa {
-			return true
+func submitter(ns string) string {
+	if ns != batchNS && ns != "" {
+		for _, pair := range strings.Split(os.Getenv("GRM_POD_CLIENTS"), ",") {
+			name, sa, ok := strings.Cut(pair, ":")
+			if ok && name == ns && sa != "" {
+				return "system:serviceaccount:" + ns + ":" + sa
+			}
 		}
 	}
-	return false
+	return ""
 }
 
-func gated(ns string) bool {
-	for _, name := range strings.Split(os.Getenv("GRM_GATE_NAMESPACES"), ",") {
-		if ns != "" && ns == name && ns != batchNS {
-			return true
-		}
-	}
-	return false
-}
+func direct(ns, user string) bool { return user != "" && user == submitter(ns) }
+func gated(ns string) bool        { return submitter(ns) != "" }
 
 func gateIndex(p pod) int {
 	for i, g := range p.Spec.SchedulingGates {
@@ -51,7 +44,7 @@ func podRequest(ns string, p pod) (request, error) {
 	mb := 1024
 	if x, ok := m.Annotations["gpu.homelab/vram-mib"]; ok {
 		n, e := strconv.Atoi(x)
-		if e != nil || n < mb || n > 12282-reserveMiB {
+		if e != nil || n < mb || n > requestLimitMiB {
 			return request{}, fmt.Errorf("invalid GPU memory estimate")
 		}
 		mb = n

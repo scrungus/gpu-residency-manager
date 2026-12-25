@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-const reserveMiB = 1536
-
 type request struct {
 	Deadline int
 	RunLimit int
@@ -127,13 +125,19 @@ func plan(s snapshot, now time.Time, allowed string, enabled bool) decision {
 	if s.TotalMiB <= reserveMiB {
 		return wait("insufficient GPU capacity")
 	}
+	ceiling := 0
 	if q.MiB > 0 && q.MiB <= s.TotalMiB-reserveMiB {
 		if canLend(s, "") && room(&s, q.MiB, now) == nil {
 			return decision{Action: "release", Reason: "fits latest sample, awaiting final admission checks"}
 		}
-		if uid := candidate(s, q.MiB, allowed); uid != "" {
+		uid, capacity := parkingOptions(s, q.MiB, allowed)
+		ceiling = capacity
+		if uid != "" {
 			return decision{Action: "park", Target: uid, Reason: "waiting for checkpoint transfer"}
 		}
+	}
+	if ceiling > 0 && (s.Busy || s.BatchPod || s.Reserved > len(residents) || s.FreeMiB <= reserveMiB) {
+		return wait(fmt.Sprintf("even with checkpointing, up to %d MiB currently projected", ceiling))
 	}
 	if !canLend(s, "") {
 		return wait("another batch job is active or draining")
@@ -162,10 +166,8 @@ func plan(s snapshot, now time.Time, allowed string, enabled bool) decision {
 	if s.QuietSeconds < 60 {
 		return wait(fmt.Sprintf("insufficient spare VRAM, waiting for GPU idle (%d/60s)", s.QuietSeconds))
 	}
+	if ceiling > 0 {
+		return wait(fmt.Sprintf("up to %d MiB currently projected after checkpointing", ceiling))
+	}
 	return wait("insufficient spare VRAM, no eligible checkpoint frees enough memory")
-}
-
-func preview(s snapshot) string {
-	d := plan(s, time.Now(), "", true)
-	return d.Reason
 }

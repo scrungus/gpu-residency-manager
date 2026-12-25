@@ -121,3 +121,8 @@ func TestBatchLending(t *testing.T) {
 		t.Fatal("lender blocked own restore")
 	}
 }
+
+func candidate(s snapshot, mb int, allowed string) string {
+	uid, _ := parkingOptions(s, mb, allowed)
+	return uid
+}

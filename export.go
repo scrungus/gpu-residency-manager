@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,14 +17,17 @@ var keeperUp, restorePending atomic.Bool
 var parkFailures atomic.Uint64
 
 func health() string {
-	var up, pending int
+	var up, pending, ready int
+	if os.Getenv("GRM_RELEASE") == "true" && schedulerReady(time.Now()) {
+		ready = 1
+	}
 	if keeperUp.Load() {
 		up = 1
 	}
 	if restorePending.Load() {
 		pending = 1
 	}
-	return fmt.Sprintf("grm_keeper_up %d\ngrm_restore_pending %d\ngrm_park_deferred_total %d\n", up, pending, parkFailures.Load())
+	return fmt.Sprintf("grm_scheduler_ready %d\ngrm_keeper_up %d\ngrm_restore_pending %d\ngrm_park_deferred_total %d\n", ready, up, pending, parkFailures.Load())
 }
 
 func metrics(s snapshot) string {
@@ -45,6 +47,19 @@ func metrics(s snapshot) string {
 	gauge("sample_timestamp_seconds", int(s.At.Unix()))
 	gauge("vram_total_bytes", s.TotalMiB<<20)
 	gauge("vram_free_bytes", s.FreeMiB<<20)
+	gauge("request_limit_bytes", requestLimitMiB<<20)
+	if s.FreeMiB < reserveMiB {
+		gauge("below_reserve", 1)
+	} else {
+		gauge("below_reserve", 0)
+	}
+	memory := s.jobMemory()
+	for uid, j := range s.ActiveJobs {
+		if used, ok := memory[uid]; ok {
+			fmt.Fprintf(&b, "grm_job_observed_bytes{uid=%q} %d\n", uid, used<<20)
+		}
+		fmt.Fprintf(&b, "grm_job_request_bytes{uid=%q} %d\n", uid, estimate(j)<<20)
+	}
 	gauge("vram_reserve_bytes", reserveMiB<<20)
 	gauge("slots_total", s.Allocatable)
 	gauge("slots_reserved", s.Reserved)
@@ -129,10 +144,6 @@ func serve(ctx context.Context, addr string, interval time.Duration) error {
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		io.WriteString(w, cache.Load().(string)+health())
-	})
-	mux.HandleFunc("GET /queue", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(queueStatus(sample.Load(), time.Now(), os.Getenv("GRM_OFFLOAD")))
 	})
 	server := http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	go func() {
