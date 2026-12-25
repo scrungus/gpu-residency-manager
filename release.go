@@ -32,7 +32,7 @@ func room(s *snapshot, mb int, now time.Time) error {
 		maxHeld++
 	}
 	if s.Transition || len(s.Pods) != s.Reserved || s.Reserved > maxHeld || s.Allocatable <= s.Reserved {
-		return fmt.Errorf("no spare slot alongside protected services")
+		return fmt.Errorf("no ordinary GPU slot available")
 	}
 	for name := range residents {
 		found := false
@@ -60,34 +60,34 @@ func spare(mb int, uid string) error { return budget(sample.Load(), mb, uid) }
 
 // The sole writer is a Recreate deployment. The namespace quota is a second
 // guard against overlapping Pod allocations. Test both UID and version on patch.
-func release(ctx context.Context, s snapshot) {
+func release(ctx context.Context, s snapshot) (failure string) {
 	if os.Getenv("GRM_RELEASE") != "true" || len(s.Queue) == 0 || !canLend(s, s.Target) {
 		return
 	}
-	q := s.Queue[0]
+	q := s.Queue[s.Plan.Index]
 	if spare(q.MiB, q.UID) != nil {
-		return
+		return "waiting for fresh capacity"
 	}
 	raw, e := command(ctx, "nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits")
 	if e != nil {
-		return
+		return "GPU memory recheck failed"
 	}
 	free, e := strconv.Atoi(strings.TrimSpace(string(raw)))
 	if e != nil || free-reserveMiB < q.MiB {
-		return
+		return "GPU capacity changed on final check"
 	}
 	if !strings.HasPrefix(q.Name, batchNS+"/") {
 		if err := releasePod(ctx, q); err != nil {
 			log.Printf("gate release failed %s: %v", q.Name, err)
-			return
+			return "gate release failed, retrying"
 		}
 		releases.Add(1)
 		return
 	}
 	name := strings.TrimPrefix(q.Name, batchNS+"/")
 	var j job
-	if e := liveLookup(ctx, "jobs", batchNS, name, &j); e != nil || j.Metadata.UID != q.UID || !j.Spec.Suspend || j.Metadata.DeletionTimestamp != nil || checkBatch(j) != nil || estimate(j) != q.MiB {
-		return
+	if e := liveLookup(ctx, "jobs", batchNS, name, &j); e != nil || j.Metadata.UID != q.UID || !j.Spec.Suspend || j.Metadata.DeletionTimestamp != nil || checkBatch(j) != nil || estimate(j) != q.MiB || deadline(j, false) != q.RunLimit {
+		return "job changed, refreshing"
 	}
 	patch, err := releasePatch(j, s.Parked != "" && s.Parked == q.UID)
 	if err != nil {
@@ -96,8 +96,9 @@ func release(ctx context.Context, s snapshot) {
 	_, e = command(ctx, "kubectl", "patch", "job", name, "-n", batchNS, "--type=json", "-p", string(patch), "--request-timeout=8s")
 	if e != nil {
 		log.Printf("release %s failed: %v", q.Name, e)
-		return
+		return "job admission failed, retrying"
 	}
 	releases.Add(1)
 	log.Printf("released %s uid=%s estimateMiB=%d", q.Name, q.UID, q.MiB)
+	return ""
 }

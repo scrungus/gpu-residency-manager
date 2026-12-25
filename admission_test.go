@@ -177,21 +177,8 @@ func TestDirectAdmissionRoutesAndOwnership(t *testing.T) {
 	r.Resource.Resource = "pods"
 	r.UserInfo.Username = "system:serviceaccount:jupyterhub:hub"
 	ok := func(n int, uid string) error { return nil }
-	unavailable := func(n int, uid string) error { return context.DeadlineExceeded }
-	if validate(context.Background(), r, nil, ok) != nil || validate(context.Background(), r, nil, unavailable) == nil {
-		t.Fatal("notebook capacity gate")
-	}
-	r.UserInfo.Username = "unexpected"
 	if validate(context.Background(), r, nil, ok) == nil {
-		t.Fatal("untrusted notebook submitter")
-	}
-	for _, ns := range []string{"arc-jobs", "arc-exp09"} {
-		r.Resource.Resource = "jobs"
-		r.Namespace = ns
-		r.UserInfo.Username = "system:serviceaccount:" + ns + ":arc-dispatch"
-		if validate(context.Background(), r, nil, ok) != nil || validate(context.Background(), r, nil, unavailable) == nil {
-			t.Fatal("ARC capacity gate")
-		}
+		t.Fatal("ungated submission")
 	}
 	r.Namespace = batchNS
 	r.Resource.Resource = "pods"

@@ -11,6 +11,7 @@ const reserveMiB = 1536
 
 type request struct {
 	Deadline int
+	RunLimit int
 	Name     string
 	MiB      int
 	Priority int
@@ -30,9 +31,9 @@ type job struct {
 		Template                                       struct{ Spec podSpec }
 	}
 	Status struct {
-		StartTime  time.Time
-		Active     int
-		Conditions []struct{ Type, Status string }
+		StartTime                        time.Time
+		Active, Ready, Succeeded, Failed int
+		Conditions                       []struct{ Type, Status string }
 	}
 }
 
@@ -72,7 +73,7 @@ func queue(jobs []job) ([]request, error) {
 		if !ok {
 			return nil, fmt.Errorf("%s has invalid priority", m.key())
 		}
-		q = append(q, request{deadline(j, true), m.key(), n, priority, m.CreationTimestamp, m.UID})
+		q = append(q, request{Deadline: deadline(j, true), RunLimit: deadline(j, false), Name: m.key(), MiB: n, Priority: priority, Created: m.CreationTimestamp, UID: m.UID})
 	}
 	sortQueue(q)
 	return q, nil
@@ -93,26 +94,78 @@ func sortQueue(q []request) {
 	})
 }
 
-// A preview cannot authorize admission. In particular, quiet samples never
-// override the protected status of existing workloads.
-func preview(s snapshot) string {
-	if s.Busy {
-		return "managed job active or draining; controller checks checkpoint eligibility separately"
-	}
+// Each scheduling pass chooses at most one request. Verification before
+// mutation still uses fresh telemetry, job identity and version fences.
+type decision struct {
+	Action string
+	Reason string
+	Index  int
+	Target string
+}
+
+func plan(s snapshot, now time.Time, allowed string, enabled bool) decision {
+	wait := func(reason string) decision { return decision{Action: "wait", Reason: reason} }
 	if len(s.Queue) == 0 {
-		return "no managed jobs"
+		return wait("no queued GPU requests")
 	}
-	j := s.Queue[0]
-	switch {
-	case j.MiB <= 0 || j.MiB > s.TotalMiB-reserveMiB:
-		return "reject: request exceeds usable VRAM"
-	case s.Reserved >= s.Allocatable:
-		return "wait: no Kubernetes GPU slot (offloading will not release a slot)"
-	case s.Transition:
-		return "wait: GPU workload starting or terminating"
-	case s.FreeMiB-reserveMiB < j.MiB:
-		return "wait: insufficient spare VRAM; controller evaluates offload separately"
-	default:
-		return "fits current slot and VRAM snapshot; observe only"
+	if !enabled {
+		return wait("releases paused by operator")
 	}
+	if s.Parked != "" {
+		return wait("checkpoint in use or being restored")
+	}
+	if s.At.IsZero() || now.Sub(s.At) > 45*time.Second || now.Before(s.At) {
+		return wait("no recent GPU sample")
+	}
+	q := s.Queue[0]
+	if s.Transition {
+		return wait("GPU workload starting or stopping")
+	}
+	if s.Reserved >= s.Allocatable {
+		return wait("no free GPU slot")
+	}
+	if s.TotalMiB <= reserveMiB {
+		return wait("insufficient GPU capacity")
+	}
+	if q.MiB > 0 && q.MiB <= s.TotalMiB-reserveMiB {
+		if canLend(s, "") && room(&s, q.MiB, now) == nil {
+			return decision{Action: "release", Reason: "fits latest sample, awaiting final admission checks"}
+		}
+		if uid := candidate(s, q.MiB, allowed); uid != "" {
+			return decision{Action: "park", Target: uid, Reason: "waiting for checkpoint transfer"}
+		}
+	}
+	if !canLend(s, "") {
+		return wait("another batch job is active or draining")
+	}
+	if err := room(&s, 1, now); err != nil {
+		if s.Reserved == len(residents)+1 {
+			return wait("standby slot requires an eligible idle lender")
+		}
+		return wait(err.Error())
+	}
+	// Backfill only with explicitly bounded spare work. Once the head has
+	// waited five minutes give it a full idle window between backfills.
+	if q.MiB > s.FreeMiB-reserveMiB && (now.Sub(q.Created) < 5*time.Minute || s.QuietSeconds >= 60) {
+		for i, next := range s.Queue {
+			if i > 0 && next.RunLimit > 0 && next.RunLimit <= 120 && room(&s, next.MiB, now) == nil {
+				return decision{Action: "backfill", Index: i, Reason: "short job fits spare memory while queue head waits"}
+			}
+		}
+	}
+	if q.MiB <= 0 || q.MiB > s.TotalMiB-reserveMiB {
+		return wait("request exceeds usable GPU capacity")
+	}
+	if allowed == "" {
+		return wait("insufficient spare VRAM, parking disabled")
+	}
+	if s.QuietSeconds < 60 {
+		return wait(fmt.Sprintf("insufficient spare VRAM, waiting for GPU idle (%d/60s)", s.QuietSeconds))
+	}
+	return wait("insufficient spare VRAM, no eligible checkpoint frees enough memory")
+}
+
+func preview(s snapshot) string {
+	d := plan(s, time.Now(), "", true)
+	return d.Reason
 }

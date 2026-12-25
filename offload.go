@@ -66,31 +66,31 @@ func canLend(s snapshot, target string) bool {
 
 // A parked Job remains active throughout. Wait specifically for the
 // borrower and its Pods, including Pods draining after cancellation.
-func borrowerDone(s snapshot, ticket, target string) bool {
-	if s.PodBorrowers[ticket] {
-		return false
-	}
-	if _, exists := s.ActiveJobs[ticket]; exists {
-		return false
-	}
-	for uid, jobUID := range s.BatchOwners {
-		if uid != target || jobUID == ticket {
-			return false
+func borrowerDone(s snapshot, ticket, _ string) bool { return !holdsLease(s, ticket) }
+
+func residentPod(name string) bool {
+	for key := range residents {
+		if strings.HasPrefix(name, key+"-") {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // Resolve all admitted GPU allocations each pass. Never target an
 // unallocated process (including the keeper) or a host PID directly.
 func candidate(s snapshot, mb int, allowed string) string {
-	if s.Parked != "" || s.QuietSeconds < 60 || s.Transition || mb <= s.FreeMiB-reserveMiB || allowed == "" {
+	if s.Parked != "" || s.QuietSeconds < 60 || s.Transition || (mb <= s.FreeMiB-reserveMiB && s.Reserved <= len(residents)) || allowed == "" {
 		return ""
 	}
 	best := ""
 	smallest := 10241
 	for pod, uid := range s.UIDs {
 		if uid == "" || s.Pods[pod] != 1 || !canLend(s, uid) || s.At.Sub(s.PodStarted[uid]) < 60*time.Second {
+			continue
+		}
+		// Only lend the standby slot against the extra workload itself.
+		if s.Reserved > len(residents) && residentPod(pod) {
 			continue
 		}
 		eligible := allowed == "*"
@@ -146,10 +146,24 @@ func holdsLease(s snapshot, ticket string) bool {
 	return false
 }
 
+func dispatch(ctx context.Context, s snapshot) {
+	sample.Store(&s)
+	if len(s.ActiveJobs) > 0 {
+		expireUnstarted(ctx, s)
+	}
+	if s.Plan.Action == "release" || s.Plan.Action == "backfill" {
+		if failure := release(ctx, s); failure != "" {
+			update := s
+			update.Plan.Action = "retry"
+			update.Plan.Reason = failure
+			sample.Store(&update)
+		}
+	}
+}
 func reconcile(ctx context.Context, s snapshot) bool {
 	if os.Getenv("GRM_KEEPER") != "true" {
-		sample.Store(&s)
-		release(ctx, s)
+		s.Plan = plan(s, time.Now(), "", os.Getenv("GRM_RELEASE") == "true")
+		dispatch(ctx, s)
 		return false
 	}
 	ticket, pinned, target, err := keeper(ctx, noUID, "status", "-")
@@ -166,6 +180,7 @@ func reconcile(ctx context.Context, s snapshot) bool {
 	if ticket != idle {
 		s.Parked = ticket
 		s.Target = target
+		s.Plan = decision{Action: "wait", Reason: "checkpoint in use or being restored"}
 		sample.Store(&s)
 		if holdsLease(s, ticket) {
 			// Cover active Jobs and their draining workers as well as gated Pods.
@@ -173,6 +188,8 @@ func reconcile(ctx context.Context, s snapshot) bool {
 			if e != nil || got != ticket || owner != target {
 				sample.Store(nil)
 				keeperUp.Store(false)
+			} else if j, ok := s.ActiveJobs[ticket]; ok && stalled(j, s.Workers[ticket], s.At) {
+				expireUnstarted(ctx, s)
 			}
 			return true
 		}
@@ -189,16 +206,13 @@ func reconcile(ctx context.Context, s snapshot) bool {
 		}
 		return true
 	}
-	sample.Store(&s)
-	if os.Getenv("GRM_RELEASE") != "true" || len(s.Queue) == 0 {
+	s.Plan = plan(s, time.Now(), os.Getenv("GRM_OFFLOAD"), os.Getenv("GRM_RELEASE") == "true")
+	if s.Plan.Action != "park" {
+		dispatch(ctx, s)
 		return false
 	}
+	uid := s.Plan.Target
 	q := s.Queue[0]
-	uid := candidate(s, q.MiB, os.Getenv("GRM_OFFLOAD"))
-	if uid == "" {
-		release(ctx, s)
-		return false
-	}
 	sample.Store(nil)
 	got, _, owner, e := keeper(ctx, uid, "park", q.UID)
 	if e != nil || got != q.UID || owner != uid {
@@ -217,7 +231,7 @@ func reconcile(ctx context.Context, s snapshot) bool {
 		return true
 	}
 	next.Parked, next.Target, next.Pinned = q.UID, uid, true
-	sample.Store(&next)
-	release(ctx, next)
+	next.Plan = decision{Action: "release", Reason: "checkpoint ready, rechecking capacity"}
+	dispatch(ctx, next)
 	return true
 }

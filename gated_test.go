@@ -8,7 +8,7 @@ import (
 )
 
 func TestGatedNotebook(t *testing.T) {
-	t.Setenv("GRM_GATE_NAMESPACES", "jupyterhub,arc-jobs,lab")
+	t.Setenv("GRM_GATE_NAMESPACES", "jupyterhub,lab")
 	t.Setenv("GRM_POD_CLIENTS", "jupyterhub:hub,lab:runner")
 	j := batchFixture(t)
 	p := pod{Spec: j.Spec.Template.Spec, Metadata: metadata{Name: "notebook", Namespace: "jupyterhub", UID: "abc", ResourceVersion: "1"}}

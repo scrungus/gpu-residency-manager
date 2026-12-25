@@ -54,7 +54,7 @@ func TestAllGPUUsers(t *testing.T) {
 		s.UIDs[name+"-abc-xyz"] = name
 	}
 	s.Processes = []process{{Owner: "knowledge/jev-abc-xyz", UsedMiB: 3000}, {Owner: "knowledge/jev-abc-xyz", UsedMiB: 6200}}
-	for _, name := range []string{"plex/plex-plex", "jellyfin/jellyfin", "mamas-image-protection/image-protection", "jupyterhub/lab", "arc-exp09/worker", "arc-jobs/worker"} {
+	for _, name := range []string{"plex/plex-plex", "jellyfin/jellyfin", "mamas-image-protection/image-protection", "jupyterhub/lab", "lab/worker"} {
 		pod := name + "-abc-xyz"
 		_, fixed := residents[name]
 		if !fixed {

@@ -23,8 +23,7 @@ the four Ready resident Pods and one free slot, then samples free VRAM again
 before patching the Job. It rechecks capacity at Pod admission. Only GRM can
 release these Jobs. Set zero retries and a 1–3600 second TTL for Kubernetes cleanup.
 Omit activeDeadlineSeconds to use the runtime policy, or request a shorter
-deadline. GRM sets any required deadline atomically when releasing the Job. Suspended time is unbounded. An
-oversized head blocks smaller jobs at equal or lower priority. Cancel with
+deadline. GRM sets any required deadline atomically when releasing the Job. Suspended time is unbounded. When the head lacks memory, an explicitly bounded job of up to 120 seconds can use spare capacity. After five minutes of waiting the head gets a full idle interval before another backfill. Workers that never start are given a five-minute startup limit. Cancel with
 `kubectl -n gpu-batch delete job <name>`.
 
 On spare VRAM, jobs default to no deadline. When GRM parks a GPU workload,
@@ -38,15 +37,13 @@ jobs keep their release deadlines. Manual cancellation works in either mode.
 
 The gate checks explicit GPU allocations, NVIDIA runtime, device paths and
 visible-device environment requests. Utility pods in monitoring and
-kube-system are exempt from the latter checks. JupyterHub and ARC retain
-specific service-account routes with capacity checks. Treat host access,
+kube-system are exempt from the latter checks. Interactive clients require configured scheduling gates. ARC uses the managed batch queue. Treat host access,
 privileged workloads and device access implicit in images or runtime defaults
 as trusted. Estimates cannot prevent a process from consuming excess VRAM.
 
 ## Automatic offload
 
-The live controller can park an eligible CUDA Pod from any admitted GPU user for a
-queued Job that exceeds the spare budget. See [operating notes](docs/parking.md) and the
+The controller considers parking for VRAM or ordinary slot pressure. With the ordinary slot occupied, only the extra workload can lend the standby slot. See [operating notes](docs/parking.md) and the
 [6 GiB validation Job](examples/offload-check.yaml). Running this example
 can temporarily block both JEV models.
 
@@ -102,9 +99,9 @@ spec:
 
 The template must request one GPU. GPU init containers are unsupported.
 High priority comes first, then normal, then low. Ties use creation time
-and name. Only the first Job is assessed. A running or draining managed
+and name. The head gets first refusal. Only short, bounded work can backfill. A running or draining managed
 Job blocks another preview. Terminal Jobs are ignored. Estimates are caller
-supplied. The standalone CLI never releases Jobs.
+supplied. The CLI reads the controller decision via the Kubernetes API and never releases Jobs. The local process and Job list is a separate hardware sample. Use grm-batch for personal submissions and status.
 
 ## Reproduce the tests
 

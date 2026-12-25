@@ -42,7 +42,14 @@ type pod struct {
 	Metadata metadata
 	Spec     podSpec
 	Status   struct {
-		Phase      string
+		Phase             string
+		ContainerStatuses []struct {
+			State struct {
+				Running    *struct{}
+				Terminated *struct{}
+				Waiting    *struct{ Reason string }
+			}
+		}
 		Conditions []struct{ Type, Status string }
 	}
 }
@@ -89,6 +96,8 @@ type process struct {
 	Owner   string
 }
 type snapshot struct {
+	Plan                                                decision
+	Workers                                             map[string]workerState
 	PodBorrowers                                        map[string]bool
 	ActiveJobs                                          map[string]job
 	BatchOwners                                         map[string]string
@@ -209,12 +218,12 @@ func collect(ctx context.Context) (snapshot, error) {
 	s.ActiveJobs = map[string]job{}
 	s.BatchOwners = map[string]string{}
 	s.PodStarted = map[string]time.Time{}
+	s.Workers = map[string]workerState{}
 	s.PodBorrowers = map[string]bool{}
 	for _, p := range pods.Items {
 		trackPod(&s, p)
 		if p.Metadata.Namespace == batchNS {
-			s.BatchPod = true
-			s.BatchOwners[p.Metadata.UID] = ownerRef(p.Metadata).UID
+			trackWorker(&s, p)
 		}
 		if p.Spec.NodeName != node.Metadata.Name {
 			continue

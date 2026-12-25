@@ -4,6 +4,9 @@ set -euo pipefail
 k() { kubectl -n gpu-batch "$@"; }
 test ! -e /var/lib/grm-control/active
 test -z "$(k get jobs -o name)"
+# With plentiful spare memory a 710 MiB borrower no longer proves memory
+# pressure. The standby slot requires an eligible, idle fifth workload.
+test "$("$HOME/.local/bin/grm" --json | jq -r '.Reserved')" = 4
 lender=$(sed 's/time.sleep(110)/time.sleep(214)/' examples/lender.yaml | k create -f - -o name)
 echo "$lender"
 k wait --for=jsonpath='{.status.active}'=1 "$lender" --timeout=65s

@@ -49,9 +49,6 @@ func gateIndex(p pod) int {
 func podRequest(ns string, p pod) (request, error) {
 	m := p.Metadata
 	mb := 1024
-	if arc(ns) {
-		mb = 512
-	}
 	if x, ok := m.Annotations["gpu.homelab/vram-mib"]; ok {
 		n, e := strconv.Atoi(x)
 		if e != nil || n < mb || n > 12282-reserveMiB {

@@ -159,10 +159,21 @@ func checkBatch(j job) error {
 	return nil
 }
 
-func arc(ns string) bool { return ns == "arc-jobs" || ns == "arc-exp09" }
-
 func validate(ctx context.Context, r admissionRequest, get lookup, capacity func(int, string) error) error {
 	ns, user := r.Namespace, r.UserInfo.Username
+	if r.Resource.Resource == "deployments" && r.Operation == "UPDATE" && ns == "monitoring" && r.Name == "grm-keeper" {
+		if os.Getenv("GRM_RELEASE") == "true" {
+			return fmt.Errorf("pause GRM releases and drain the checkpoint before updating the keeper")
+		}
+		if _, err := os.Stat("/run/grm/active"); !os.IsNotExist(err) {
+			return fmt.Errorf("checkpoint marker present or unreadable")
+		}
+		s := sample.Load()
+		if s == nil || time.Since(s.At) > 45*time.Second || s.Parked != "" || !keeperUp.Load() || restorePending.Load() {
+			return fmt.Errorf("waiting for a healthy idle keeper")
+		}
+		return nil
+	}
 	switch r.Resource.Resource {
 	case "deployments", "replicasets":
 		var d workloadObject
@@ -177,12 +188,6 @@ func validate(ctx context.Context, r admissionRequest, get lookup, capacity func
 		}
 		return verifyDeploymentOwner(ctx, get, ns, d.Metadata, d.Spec.Template.Spec)
 	case "jobs":
-		if arc(ns) && user == "system:serviceaccount:"+ns+":arc-dispatch" {
-			if gated(ns) {
-				return nil
-			} // Capacity is reserved at Pod release.
-			return capacity(512, "")
-		}
 		var j, old job
 		if e := json.Unmarshal(r.Object, &j); e != nil {
 			return e
@@ -216,6 +221,12 @@ func validate(ctx context.Context, r admissionRequest, get lookup, capacity func
 			return capacity(estimate(j), j.Metadata.UID)
 		}
 		if old.Spec.ActiveDeadlineSeconds != j.Spec.ActiveDeadlineSeconds {
+			if user == manager && !old.Spec.Suspend && j.Spec.ActiveDeadlineSeconds == int(startupLimit.Seconds()) && j.Metadata.Annotations[startFailure] != "" {
+				s := sample.Load()
+				if s != nil && time.Since(s.At) < 45*time.Second && stalled(old, s.Workers[old.Metadata.UID], s.At) {
+					return nil
+				}
+			}
 			return fmt.Errorf("only GRM can set the release deadline")
 		}
 		return nil
@@ -232,9 +243,6 @@ func validate(ctx context.Context, r admissionRequest, get lookup, capacity func
 			_, err := podRequest(ns, p)
 			return err
 		}
-		if !gated(ns) && ns == "jupyterhub" && user == "system:serviceaccount:jupyterhub:hub" {
-			return capacity(1024, "")
-		}
 		ref := ownerRef(p.Metadata)
 		if ref.UID == "" {
 			return fmt.Errorf("direct GPU Pods are disabled; submit a suspended gpu-batch Job")
@@ -249,20 +257,13 @@ func validate(ctx context.Context, r admissionRequest, get lookup, capacity func
 			}
 			return verifyDeploymentOwner(ctx, get, ns, rs.Metadata, p.Spec)
 		}
-		if ref.Kind == "Job" && user == controller+"job-controller" && (ns == batchNS || arc(ns)) {
+		if ref.Kind == "Job" && user == controller+"job-controller" && ns == batchNS {
 			var j job
 			if e := get(ctx, "jobs", ns, ref.Name, &j); e != nil {
 				return e
 			}
 			if j.Metadata.UID != ref.UID || j.Spec.Suspend || j.Metadata.DeletionTimestamp != nil {
 				return fmt.Errorf("inactive GPU Job owner")
-			}
-			if arc(ns) {
-				if gated(ns) {
-					_, err := podRequest(ns, p)
-					return err
-				}
-				return capacity(512, "")
 			}
 			if e := checkBatch(j); e != nil {
 				return e

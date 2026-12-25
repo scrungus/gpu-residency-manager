@@ -30,7 +30,7 @@ func display(s snapshot) {
 	for _, q := range s.Queue {
 		fmt.Printf("  queued  %s  %d MiB\n", q.Name, q.MiB)
 	}
-	fmt.Println("Preview:", s.Decision)
+	fmt.Println("Controller:", s.Decision)
 }
 
 func main() {
@@ -100,7 +100,13 @@ func main() {
 			}
 			s.Queue = []request{{Name: "hypothetical", MiB: *mib, Priority: 1, Created: s.At}}
 		}
-		s.Decision = preview(s)
+		probe, stop := context.WithTimeout(ctx, 8*time.Second)
+		reason, err := controllerPreview(probe, *mib)
+		stop()
+		if err != nil {
+			reason = "controller preview unavailable, check queue and observer"
+		}
+		s.Decision = reason
 		if *asJSON {
 			if err := json.NewEncoder(os.Stdout).Encode(s); err != nil {
 				os.Exit(1)

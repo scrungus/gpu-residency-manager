@@ -13,6 +13,7 @@ import (
 	"time"
 )
 
+var observed atomic.Pointer[snapshot]
 var keeperUp, restorePending atomic.Bool
 var parkFailures atomic.Uint64
 
@@ -60,6 +61,25 @@ func metrics(s snapshot) string {
 	}
 	gauge("suspended_jobs", len(s.Queue)-gatedCount)
 	gauge("gated_pods", gatedCount)
+	gauge("queued_total", len(s.Queue))
+	gauge("ordinary_slots_free", max(0, s.Allocatable-1-s.Reserved))
+	remaining := 0
+	if j, ok := s.ActiveJobs[s.Parked]; ok && !j.Status.StartTime.IsZero() && j.Spec.ActiveDeadlineSeconds > 0 {
+		remaining = j.Spec.ActiveDeadlineSeconds - int(s.At.Sub(j.Status.StartTime).Seconds())
+	}
+	gauge("loan_remaining_seconds", remaining)
+	if s.Parked != "" && s.PodBorrowers[s.Parked] {
+		for name, uid := range s.UIDs {
+			if uid == s.Parked {
+				fmt.Fprintf(&b, "grm_interactive_borrower{owner=%q} 1\n", name)
+			}
+		}
+	}
+	if s.Plan.Action == "retry" {
+		gauge("release_retry", 1)
+	} else {
+		gauge("release_retry", 0)
+	}
 	if s.Parked != "" && s.PodBorrowers[s.Parked] {
 		gauge("pod_lease", 1)
 	} else {
@@ -105,6 +125,7 @@ func serve(ctx context.Context, addr string, interval time.Duration) error {
 	const failed = "grm_sample_success 0\n"
 	cache.Store(failed)
 	mux := http.NewServeMux()
+	diagnosticRoutes(mux)
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		io.WriteString(w, cache.Load().(string)+health())
@@ -123,6 +144,7 @@ func serve(ctx context.Context, addr string, interval time.Duration) error {
 			cancel()
 			if e != nil {
 				cache.Store(failed)
+				observed.Store(nil)
 				w = window{}
 				sample.Store(nil)
 				fmt.Fprintln(os.Stderr, "sample failed:", e)
@@ -131,18 +153,18 @@ func serve(ctx context.Context, addr string, interval time.Duration) error {
 				if configured() {
 					rc, stop := context.WithTimeout(ctx, 30*time.Second)
 					if reconcile(rc, s) {
-						delay = time.Second
+						delay = 4 * time.Second
 						w = window{}
 					}
 					stop()
 					if v := sample.Load(); v != nil {
 						s = *v
 					} else {
-						cache.Store(failed)
-						s.At = time.Time{}
+						s.Plan = decision{Action: "retry", Reason: "checkpoint transition or keeper unavailable, retrying"}
 					}
 				}
 				if !s.At.IsZero() {
+					observed.Store(&s)
 					cache.Store(metrics(s))
 				}
 			}

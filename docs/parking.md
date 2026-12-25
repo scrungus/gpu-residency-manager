@@ -35,7 +35,7 @@ A sixth logical slot allows an idle fifth user to retain its allocation.
 When a managed Job is running, only that Job can lend to a higher-priority
 queued Job, subject to the lender having the borrower's entire deadline
 plus 30 seconds remaining. Kubernetes keeps charging the lender's clock.
-For a live test, create examples/lender.yaml first. Once it is Running,
+Check the projected spare memory before a live test. If the borrower would fit alongside the lender without parking, the fixture may miss the intended path. Require a matching park and restore record. Create examples/lender.yaml first. Once it is Running,
 create examples/borrower.yaml. Check both Job logs and the worker log.
 
 The worker verifies a Pod UID against NVML and Linux cgroups, opens pidfds,
@@ -44,7 +44,7 @@ in reverse order before unlocking. The worker retains the pool for 30 idle
 minutes. The CUDA context itself consumes about 154 MiB on this driver.
 The controller rechecks telemetry and the Job UID before release. Only the
 selected Job gets temporary credit for parked capacity. The controller
-polls about once per second while parked and restores once the borrower
+polls every four seconds plus collection time while parked and restores once the borrower
 is terminal or deleted and its Pods have exited.
 
 ## Build and trust boundary
@@ -88,9 +88,7 @@ Set GRM_GATE_NAMESPACES to a comma-separated list of enrolled namespaces and
 GRM_POD_CLIENTS to comma-separated namespace:serviceaccount pairs. Provision
 the matching mutation policy, update protection and namespace-scoped get/patch
 permissions before enabling a client. Preserve the normal resident and
-gpu-batch paths. The legacy ARC namespaces can use verified Job ownership
-without adding a direct client. Requests default to 1024 MiB (legacy ARC
-512 MiB). The gpu.homelab/vram-mib annotation can raise the estimate.
+gpu-batch paths. ARC submits managed Jobs. Direct requests default to 1024 MiB. The gpu.homelab/vram-mib annotation can raise the estimate.
 This is admission accounting, not a hard memory limit.
 
 The Pod UID is the checkpoint ticket. Revalidate the UID, resource version,

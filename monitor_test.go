@@ -46,8 +46,11 @@ func TestOwner(t *testing.T) {
 }
 
 func TestPreview(t *testing.T) {
-	s := snapshot{TotalMiB: 12282, FreeMiB: 3000, Reserved: 4, Allocatable: 4, QuietSeconds: 3600, Queue: []request{{MiB: 512}}}
-	if !strings.Contains(preview(s), "no Kubernetes GPU slot") {
+	s := snapshot{At: time.Now(), Pods: map[string]int{}, TotalMiB: 12282, FreeMiB: 3000, Reserved: 4, Allocatable: 4, QuietSeconds: 3600, Queue: []request{{MiB: 512}}}
+	for k := range residents {
+		s.Pods[k+"-pod"] = 1
+	}
+	if !strings.Contains(preview(s), "no free GPU slot") {
 		t.Fatal(preview(s))
 	}
 	s.Allocatable++
@@ -60,7 +63,7 @@ func TestPreview(t *testing.T) {
 		t.Fatal(preview(s))
 	}
 	s.Queue[0].MiB = 13000
-	if !strings.HasPrefix(preview(s), "reject") {
+	if !strings.Contains(preview(s), "exceeds usable") {
 		t.Fatal(preview(s))
 	}
 }
