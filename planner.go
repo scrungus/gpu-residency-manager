@@ -110,7 +110,7 @@ func preview(s snapshot) string {
 		return "wait: no Kubernetes GPU slot (offloading will not release a slot)"
 	case s.Transition:
 		return "wait: GPU workload starting or terminating"
-	case s.FreeMiB-headroom(s) < j.MiB:
+	case s.FreeMiB-reserveMiB < j.MiB:
 		return "wait: insufficient spare VRAM; controller evaluates offload separately"
 	default:
 		return "fits current slot and VRAM snapshot; observe only"

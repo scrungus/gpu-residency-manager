@@ -46,7 +46,7 @@ func TestOwner(t *testing.T) {
 }
 
 func TestPreview(t *testing.T) {
-	s := snapshot{Processes: []process{{Owner: "knowledge/jev-unit", UsedMiB: 9216}}, TotalMiB: 12282, FreeMiB: 3000, Reserved: 4, Allocatable: 4, QuietSeconds: 3600, Queue: []request{{MiB: 512}}}
+	s := snapshot{TotalMiB: 12282, FreeMiB: 3000, Reserved: 4, Allocatable: 4, QuietSeconds: 3600, Queue: []request{{MiB: 512}}}
 	if !strings.Contains(preview(s), "no Kubernetes GPU slot") {
 		t.Fatal(preview(s))
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -43,7 +44,7 @@ func metrics(s snapshot) string {
 	gauge("sample_timestamp_seconds", int(s.At.Unix()))
 	gauge("vram_total_bytes", s.TotalMiB<<20)
 	gauge("vram_free_bytes", s.FreeMiB<<20)
-	gauge("vram_reserve_bytes", headroom(s)<<20)
+	gauge("vram_reserve_bytes", reserveMiB<<20)
 	gauge("slots_total", s.Allocatable)
 	gauge("slots_reserved", s.Reserved)
 	gauge("quiet_seconds", s.QuietSeconds)
@@ -107,6 +108,10 @@ func serve(ctx context.Context, addr string, interval time.Duration) error {
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		io.WriteString(w, cache.Load().(string)+health())
+	})
+	mux.HandleFunc("GET /queue", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(queueStatus(sample.Load(), time.Now(), os.Getenv("GRM_OFFLOAD")))
 	})
 	server := http.Server{Addr: addr, Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	go func() {

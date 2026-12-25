@@ -84,7 +84,7 @@ func borrowerDone(s snapshot, ticket, target string) bool {
 // Resolve all admitted GPU allocations each pass. Never target an
 // unallocated process (including the keeper) or a host PID directly.
 func candidate(s snapshot, mb int, allowed string) string {
-	if s.Parked != "" || s.QuietSeconds < 60 || s.Transition || mb <= s.FreeMiB-headroom(s) || allowed == "" {
+	if s.Parked != "" || s.QuietSeconds < 60 || s.Transition || mb <= s.FreeMiB-reserveMiB || allowed == "" {
 		return ""
 	}
 	best := ""
@@ -110,9 +110,6 @@ func candidate(s snapshot, mb int, allowed string) string {
 			}
 		}
 		if n == 0 || n > 32 || used <= 0 || used > 10240 || used > smallest || used == smallest && uid >= best {
-			continue
-		}
-		if strings.HasPrefix(pod, "knowledge/jev-") && n != 2 {
 			continue
 		}
 		check := s

@@ -22,10 +22,23 @@ const (
 	policyLabel = "gpu.homelab/policy"
 )
 
-var residents = map[string]string{
-	"knowledge/jev": "scorer", "plex/plex-plex": "plex",
-	"jellyfin/jellyfin": "jellyfin", "mamas-image-protection/image-protection": "api",
+var residents map[string]string
+
+func residentPolicy(raw string) (map[string]string, error) {
+	var policy map[string]string
+	if json.Unmarshal([]byte(raw), &policy) != nil || len(policy) == 0 {
+		return nil, fmt.Errorf("GRM_RESIDENTS requires a nonempty deployment to container map")
+	}
+	valid := regexp.MustCompile("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+	for key, container := range policy {
+		ns, name, ok := strings.Cut(key, "/")
+		if !ok || !valid.MatchString(ns) || !valid.MatchString(name) || !valid.MatchString(container) {
+			return nil, fmt.Errorf("invalid resident %q", key)
+		}
+	}
+	return policy, nil
 }
+
 var accepted, denied, releases atomic.Uint64
 
 type reference struct {

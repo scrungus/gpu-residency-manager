@@ -27,6 +27,12 @@ func TestCheckpointBudget(t *testing.T) {
 			t.Fatal("unsafe checkpoint")
 		}
 	}
+	single := s
+	single.Processes = s.Processes[:1]
+	single.FreeMiB = 8795
+	if candidate(single, 8000, "*") != "resident" || candidate(single, 1536, "*") != "" {
+		t.Fatal("single process offload must depend on actual need")
+	}
 	s.Parked = "ticket"
 	s.Target = "resident"
 	s.Processes = nil
@@ -36,7 +42,7 @@ func TestCheckpointBudget(t *testing.T) {
 	}
 	s.UIDs[pod] = "replacement"
 	if budget(&s, 8000, "ticket") == nil {
-		t.Fatal("replacement must retain cold model capacity")
+		t.Fatal("replacement cannot inherit checkpoint identity")
 	}
 }
 

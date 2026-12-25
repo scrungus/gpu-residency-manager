@@ -74,7 +74,10 @@ A slot is a Kubernetes device-plugin allocation. It does not represent a
 fixed share of physical VRAM. Four residents share the card
 with one ordinary slot and one checkpoint borrower slot.
 Offloading a process does not return the Pod's slot. The preview deducts
-1536 MiB plus the unused portion of a 9216 MiB JEV budget.
+a global 1536 MiB reserve from measured free memory. The controller reads
+GRM_RESIDENTS as a JSON map of namespace/deployment to GPU container for
+admission and readiness checks. No application has a growth reservation.
+Additional allocations after admission can still exhaust shared VRAM.
 Compute, encode and decode utilisation are sampled across the whole card.
 Brief activity may go unseen. The CLI cannot initiate a checkpoint.
 

@@ -19,25 +19,6 @@ func estimate(j job) int {
 	return n
 }
 
-// A newly restarted JEV can appear to have several GiB available until its
-// first request loads the second model. Keep room for both models.
-func headroom(s snapshot) int {
-	if s.Parked != "" {
-		for name, uid := range s.UIDs {
-			if uid == s.Target && strings.HasPrefix(name, "knowledge/jev-") {
-				return reserveMiB
-			}
-		}
-	}
-	used := 0
-	for _, p := range s.Processes {
-		if strings.HasPrefix(p.Owner, "knowledge/jev-") {
-			used += p.UsedMiB
-		}
-	}
-	return reserveMiB + max(0, 9216-used)
-}
-
 func room(s *snapshot, mb int, now time.Time) error {
 	if s == nil || now.Sub(s.At) > 45*time.Second || s.At.After(now) {
 		return fmt.Errorf("no recent GPU sample")
@@ -45,10 +26,13 @@ func room(s *snapshot, mb int, now time.Time) error {
 	// The sixth logical slot is for a single checkpoint borrower only.
 	maxHeld := len(residents)
 	if s.Parked != "" && s.Target != "" {
+		if podName(*s, s.Target) == "" {
+			return fmt.Errorf("checkpoint target disappeared")
+		}
 		maxHeld++
 	}
 	if s.Transition || len(s.Pods) != s.Reserved || s.Reserved > maxHeld || s.Allocatable <= s.Reserved {
-		return fmt.Errorf("no spare slot alongside the four residents")
+		return fmt.Errorf("no spare slot alongside protected services")
 	}
 	for name := range residents {
 		found := false
@@ -61,7 +45,7 @@ func room(s *snapshot, mb int, now time.Time) error {
 			return fmt.Errorf("waiting for all protected services")
 		}
 	}
-	if mb < 1 || mb > s.FreeMiB-headroom(*s) {
+	if mb < 1 || mb > s.FreeMiB-reserveMiB {
 		return fmt.Errorf("insufficient VRAM above reserve")
 	}
 	return nil
@@ -89,7 +73,7 @@ func release(ctx context.Context, s snapshot) {
 		return
 	}
 	free, e := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if e != nil || free-headroom(s) < q.MiB {
+	if e != nil || free-reserveMiB < q.MiB {
 		return
 	}
 	if !strings.HasPrefix(q.Name, batchNS+"/") {

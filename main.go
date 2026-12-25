@@ -14,7 +14,7 @@ import (
 
 func display(s snapshot) {
 	fmt.Printf("%s  VRAM %d/%d MiB free | after reserve %d MiB | GPU slots %d/%d reserved\n",
-		s.At.Format(time.RFC3339), s.FreeMiB, s.TotalMiB, max(0, s.FreeMiB-headroom(s)), s.Reserved, s.Allocatable)
+		s.At.Format(time.RFC3339), s.FreeMiB, s.TotalMiB, max(0, s.FreeMiB-reserveMiB), s.Reserved, s.Allocatable)
 	fmt.Printf("Compute %d%%  encode %d%%  decode %d%%  sampled quiet %ds\n", s.ComputePct, s.EncodePct, s.DecodePct, s.QuietSeconds)
 	var names []string
 	for n := range s.Pods {
@@ -40,6 +40,14 @@ func main() {
 	mib := flag.Int("request-mib", 0, "preview a hypothetical normal-priority Job")
 	asJSON := flag.Bool("json", false, "write one JSON object per sample")
 	flag.Parse()
+	if configured() {
+		policy, err := residentPolicy(os.Getenv("GRM_RESIDENTS"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		residents = policy
+	}
 	if err := configureRuntime(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)

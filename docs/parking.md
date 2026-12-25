@@ -28,7 +28,7 @@ The live GitOps chart sets `offloadResidents: ["*"]` to consider every
 Ready GPU allocation. This covers Plex, Jellyfin, image protection, JEV,
 notebooks, ARC and managed Jobs. Selection uses the smallest sufficient
 CUDA group, breaking ties by Pod UID. A Pod must be at least 60 seconds
-old. JEV requires both model processes. Pure video engines and processes
+old. GRM considers groups of 1–32 observed CUDA processes regardless of application. Pure video engines and processes
 outside allocated Pods are excluded. There is one outstanding checkpoint.
 
 A sixth logical slot allows an idle fifth user to retain its allocation.
