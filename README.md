@@ -8,7 +8,7 @@ isolated CUDA checkpoint benchmark. [Rollout plan](docs/plan.md) ·
 
 Use [the complete Job](examples/gpu-check.yaml) as a template. Replace the
 image with a digest, command, resource limits and peak VRAM estimate. A
-[CUDA readback example](examples/cuda-check.yaml) uses the local JEV image.
+[CUDA readback example](examples/cuda-check.yaml) uses a digest-pinned PyTorch image.
 
 ```sh
 kubectl create -f examples/gpu-check.yaml
@@ -45,7 +45,7 @@ as trusted. Estimates cannot prevent a process from consuming excess VRAM.
 
 The controller considers parking for VRAM or ordinary slot pressure. With the ordinary slot occupied, only the extra workload can lend the standby slot. See [operating notes](docs/parking.md) and the
 [6 GiB validation Job](examples/offload-check.yaml). Running this example
-can temporarily block both JEV models.
+can pause a resident workload if parking is required.
 
 ## Check the node
 

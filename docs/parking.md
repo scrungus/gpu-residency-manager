@@ -15,6 +15,14 @@ estimate of 7000 MiB. The Job writes a known byte across the allocation and
 checks every 64 MiB chunk. Queue ordinary jobs the same way, adjusting the
 image digest, peak estimate, command and limits.
 
+If the estimate fits in spare VRAM, this check never exercises the keeper.
+To verify recovery during an agreed idle window, run
+`bash tests/live_recovery.sh` on the GPU host. It checks the exact lender
+Pod, both borrower UIDs, restoration and the complete 384 MiB readback.
+Run `bash tests/live_no_start.sh` separately to verify the five-minute GRM
+startup timeout. Both exercises require an empty queue and an idle worker
+slot. They leave other users' retained Job records alone.
+
 Small jobs use spare memory first. Managed gpu-batch Jobs and enrolled
 interactive Pods can trigger parking. After at least 60 seconds of sampled inactivity, the controller
 can choose one eligible GPU Pod if it would make the Job fit. It requires

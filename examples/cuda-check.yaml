@@ -26,7 +26,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: check
-          image: registry.lab/knowledge/index@sha256:96fc9187c365290fb845aed9ecd519543108bb84fb7344cee711732f963eeabd
+          image: docker.io/pytorch/pytorch@sha256:417bd75df6365104c283ea4c1651fb3530d9eb5a4c2fafa51943cff2a94e6385
           command: [python3, -I, -c]
           args:
             - |
