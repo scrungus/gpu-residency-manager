@@ -123,8 +123,8 @@ func checkBatch(j job) error {
 	}
 	spec := j.Spec
 	p := spec.Template.Spec
-	if spec.BackoffLimit == nil || *spec.BackoffLimit != 0 || spec.ActiveDeadlineSeconds < 1 || spec.ActiveDeadlineSeconds > 300 || spec.TTLSecondsAfterFinished < 1 || spec.TTLSecondsAfterFinished > 3600 {
-		return fmt.Errorf("require backoffLimit 0, deadline 1-300s and cleanup TTL 1-3600s")
+	if spec.BackoffLimit == nil || *spec.BackoffLimit != 0 || spec.ActiveDeadlineSeconds < 0 || spec.ActiveDeadlineSeconds > 2147483647 || spec.TTLSecondsAfterFinished < 1 || spec.TTLSecondsAfterFinished > 3600 {
+		return fmt.Errorf("require backoffLimit 0, optional positive deadline and cleanup TTL 1-3600s")
 	}
 	if p.RestartPolicy != "Never" || p.RuntimeClassName != "nvidia" || p.AutomountServiceAccountToken == nil || *p.AutomountServiceAccountToken ||
 		len(p.Containers) != 1 || len(p.InitContainers) != 0 || !digestImage.MatchString(p.Containers[0].Image) || p.NodeName != "" || spec.ManualSelector || spec.ManagedBy != "" {
@@ -189,11 +189,21 @@ func validate(ctx context.Context, r admissionRequest, get lookup, capacity func
 		if old.Metadata.Annotations["gpu.homelab/vram-mib"] != j.Metadata.Annotations["gpu.homelab/vram-mib"] || old.Metadata.Annotations["gpu.homelab/priority"] != j.Metadata.Annotations["gpu.homelab/priority"] {
 			return fmt.Errorf("batch estimate and priority are immutable")
 		}
+		if old.Metadata.Labels[submitterLabel] != j.Metadata.Labels[submitterLabel] {
+			return fmt.Errorf("batch submitter is immutable")
+		}
 		if old.Spec.Suspend != j.Spec.Suspend {
 			if user != manager || j.Spec.Suspend {
 				return fmt.Errorf("only GRM may release a suspended GPU Job")
 			}
+			s := sample.Load()
+			if deadline(old, s != nil && s.Parked != "" && s.Parked == j.Metadata.UID) != j.Spec.ActiveDeadlineSeconds {
+				return fmt.Errorf("invalid GRM release deadline")
+			}
 			return capacity(estimate(j), j.Metadata.UID)
+		}
+		if old.Spec.ActiveDeadlineSeconds != j.Spec.ActiveDeadlineSeconds {
+			return fmt.Errorf("only GRM can set the release deadline")
 		}
 		return nil
 	case "pods":

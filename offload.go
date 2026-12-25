@@ -57,6 +57,9 @@ func canLend(s snapshot, target string) bool {
 	}
 	rank, ok := priorityOf(j)
 	q := s.Queue[0]
+	if j.Spec.ActiveDeadlineSeconds == 0 {
+		return ok && q.Priority > rank && q.Deadline > 0
+	}
 	remaining := j.Status.StartTime.Add(time.Duration(j.Spec.ActiveDeadlineSeconds) * time.Second).Sub(s.At)
 	return ok && q.Priority > rank && q.Deadline > 0 && remaining > time.Duration(q.Deadline+30)*time.Second
 }
@@ -131,6 +134,21 @@ func podName(s snapshot, uid string) string {
 	return ""
 }
 
+func holdsLease(s snapshot, ticket string) bool {
+	if s.PodBorrowers[ticket] {
+		return true
+	}
+	if _, ok := s.ActiveJobs[ticket]; ok {
+		return true
+	}
+	for _, owner := range s.BatchOwners {
+		if owner == ticket {
+			return true
+		}
+	}
+	return false
+}
+
 func reconcile(ctx context.Context, s snapshot) bool {
 	if os.Getenv("GRM_KEEPER") != "true" {
 		sample.Store(&s)
@@ -152,8 +170,8 @@ func reconcile(ctx context.Context, s snapshot) bool {
 		s.Parked = ticket
 		s.Target = target
 		sample.Store(&s)
-		if s.PodBorrowers[ticket] {
-			// Renew only the exact observed lease, never a queued or deleted Pod.
+		if holdsLease(s, ticket) {
+			// Cover active Jobs and their draining workers as well as gated Pods.
 			got, _, owner, e := keeper(ctx, target, "renew", ticket)
 			if e != nil || got != ticket || owner != target {
 				sample.Store(nil)

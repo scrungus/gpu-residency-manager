@@ -40,6 +40,10 @@ func main() {
 	mib := flag.Int("request-mib", 0, "preview a hypothetical normal-priority Job")
 	asJSON := flag.Bool("json", false, "write one JSON object per sample")
 	flag.Parse()
+	if err := configureRuntime(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	if *interval < 5*time.Second || *count < 0 || *mib < 0 || flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)

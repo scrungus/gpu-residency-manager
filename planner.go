@@ -72,7 +72,7 @@ func queue(jobs []job) ([]request, error) {
 		if !ok {
 			return nil, fmt.Errorf("%s has invalid priority", m.key())
 		}
-		q = append(q, request{j.Spec.ActiveDeadlineSeconds, m.key(), n, priority, m.CreationTimestamp, m.UID})
+		q = append(q, request{deadline(j, true), m.key(), n, priority, m.CreationTimestamp, m.UID})
 	}
 	sortQueue(q)
 	return q, nil

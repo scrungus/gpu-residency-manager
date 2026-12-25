@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+
 	"fmt"
 	"log"
 	"os"
@@ -105,11 +105,10 @@ func release(ctx context.Context, s snapshot) {
 	if e := liveLookup(ctx, "jobs", batchNS, name, &j); e != nil || j.Metadata.UID != q.UID || !j.Spec.Suspend || j.Metadata.DeletionTimestamp != nil || checkBatch(j) != nil || estimate(j) != q.MiB {
 		return
 	}
-	patch, _ := json.Marshal([]map[string]any{
-		{"op": "test", "path": "/metadata/uid", "value": q.UID},
-		{"op": "test", "path": "/metadata/resourceVersion", "value": j.Metadata.ResourceVersion},
-		{"op": "test", "path": "/spec/suspend", "value": true},
-		{"op": "replace", "path": "/spec/suspend", "value": false}})
+	patch, err := releasePatch(j, s.Parked != "" && s.Parked == q.UID)
+	if err != nil {
+		return
+	}
 	_, e = command(ctx, "kubectl", "patch", "job", name, "-n", batchNS, "--type=json", "-p", string(patch), "--request-timeout=8s")
 	if e != nil {
 		log.Printf("release %s failed: %v", q.Name, e)

@@ -21,7 +21,7 @@ can choose one eligible GPU Pod if it would make the Job fit. It requires
 four Ready resident allocations and a spare time slice. Sampling normally
 runs every 20 seconds and can miss activity between observations. Application
 requests during parking can stall for the full Job duration or time out.
-The 300-second Job deadline excludes queue time. Stuck termination, loss
+The configured borrowing deadline excludes queue time. GRM renews the keeper lease for the active Job UID and its draining workers. The six-minute recovery watchdog still applies if the observer disappears. Stuck termination, loss
 of telemetry or insufficient restore memory can extend the outage.
 
 The live GitOps chart sets `offloadResidents: ["*"]` to consider every

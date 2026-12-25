@@ -21,10 +21,20 @@ Submit suspended, single-worker Jobs in gpu-batch. The live controller polls
 about every 20 seconds. It checks the queue head against fresh telemetry,
 the four Ready resident Pods and one free slot, then samples free VRAM again
 before patching the Job. It rechecks capacity at Pod admission. Only GRM can
-release these Jobs. Set a 1–300 second active deadline, zero retries and a
-1–3600 second TTL for Kubernetes cleanup. Suspended time is unbounded. An
+release these Jobs. Set zero retries and a 1–3600 second TTL for Kubernetes cleanup.
+Omit activeDeadlineSeconds to use the runtime policy, or request a shorter
+deadline. GRM sets any required deadline atomically when releasing the Job. Suspended time is unbounded. An
 oversized head blocks smaller jobs at equal or lower priority. Cancel with
 `kubectl -n gpu-batch delete job <name>`.
+
+On spare VRAM, jobs default to no deadline. When GRM parks a GPU workload,
+it caps the borrower using GRM_RUNTIME_LIMITS. For example,
+`{"*":{"borrow":300},"example":{"borrow":1800}}` allows thirty minutes
+of borrowing for the example submitter and five minutes otherwise. Set an
+optional positive `max` in the same entry to cap ordinary jobs too. Values
+are in seconds. A shorter requested runtime wins. The cluster must enforce
+the gpu.homelab/submitter label for personal submissions. Existing running
+jobs keep their release deadlines. Manual cancellation works in either mode.
 
 The gate checks explicit GPU allocations, NVIDIA runtime, device paths and
 visible-device environment requests. Utility pods in monitoring and

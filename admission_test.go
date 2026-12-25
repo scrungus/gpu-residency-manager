@@ -65,7 +65,7 @@ func TestBatchLifecycle(t *testing.T) {
 
 func TestBatchLimits(t *testing.T) {
 	for _, mutate := range []func(*job){
-		func(j *job) { j.Spec.ActiveDeadlineSeconds = 301 },
+		func(j *job) { j.Spec.ActiveDeadlineSeconds = -1 },
 		func(j *job) { j.Spec.Template.Spec.Containers[0].Image = "untrusted:latest" },
 		func(j *job) { j.Metadata.Labels = nil },
 		func(j *job) { j.Metadata.Annotations["gpu.homelab/vram-mib"] = "20000" },
